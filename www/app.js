@@ -12,7 +12,7 @@ const ICON = {
 };
 
 // ---------- opslag ----------
-const DEF = { variant: '', color: [53, 224, 200], bright: 100, cct: 50, speed: 60, sens: 55, favs: [], lampNames: {}, music: 'slim', musSrc: 'phone', lastName: '', lastId: '', spClient: '', bzKey: '', spAuto: true, modes: [], fxCat: 'Basic', micLamp: false, micLampSens: 60, micStyle: 0, showLampMic: false };
+const DEF = { variant: '', color: [53, 224, 200], bright: 100, cct: 50, speed: 60, sens: 55, favs: [], lampNames: {}, music: 'slim', musSrc: 'phone', lastName: '', lastId: '', spClient: '', bzKey: '', spAuto: true, modes: [], fxCat: 'Basic', micLamp: false, micLampSens: 60, micStyle: 0, showLampMic: false, styles: [] };
 const S = Object.assign({}, DEF, JSON.parse(localStorage.getItem('licht') || '{}'));
 const save = () => localStorage.setItem('licht', JSON.stringify(S));
 
@@ -504,7 +504,7 @@ function simFrame(name, cat, t) {
   if (/Race|Marquee/.test(name)) { set(k => ((k + Math.floor(x * 2) * -back) % 3 + 3) % 3 === 0 ? pc(Math.floor(x / 3)) : [0, 0, 0]); return out12; }
   if (/Strobe/.test(name)) { const on = Math.floor(x * 4) % 2 === 0; set(() => on ? pc(Math.floor(x * 2)) : [0, 0, 0]); return out12; }
   if (/Jump/.test(name)) { set(() => pc(Math.floor(x))); return out12; }
-  set(() => smooth(x * 0.6)); return out; // Gradual, Trans, Energy, Auto
+  set(() => smooth(x * 0.6)); return out12; // Gradual, Trans, Energy, Auto
 }
 let simRaf = 0, simCur = null;
 function simStart(name, cat) { simCur = { name, cat, t0: performance.now() }; if (!simRaf) simLoop(); }
@@ -521,6 +521,94 @@ function fxInfo(id, scene) { // naam + groep van een lampeffect
   return { name: 'Effect ' + id, cat: 'Basic' };
 }
 
+// ---------- kleine bewegende lamp per effect ----------
+const NL_COL = { R: 'rood', G: 'groen', B: 'blauw', Y: 'geel', C: 'cyaan', P: 'paars', W: 'wit', O: 'oranje' };
+function fxDesc(name, cat) {
+  const c = cat === 'Scenes' ? '' : simColors(name), cols = c.length >= 6 ? 'alle kleuren' : [...c].map(k => NL_COL[k]).filter(Boolean).join(', ');
+  const back = /Back|Close/.test(name);
+  const how = cat === 'Scenes' ? 'scène'
+    : /Run/.test(cat) || /Running|Run Back/.test(name) ? (/-Dot in/.test(name) ? 'stip loopt' : 'loopt') + (back ? ' naar binnen' : ' naar buiten')
+    : cat === 'Tail' ? 'staart loopt' + (back ? ' naar binnen' : ' naar buiten')
+    : cat === 'Flow' ? 'stroomt' + (back ? ' terug' : ' naar buiten')
+    : cat === 'Water' || /Wave|Magic/.test(name) ? 'golft' + (back ? ' terug' : ' naar buiten')
+    : cat === 'Curtain' || /Flush/.test(name) ? (/Close/.test(name) ? 'sluit naar het midden' : 'opent vanuit het midden')
+    : /Race|Marquee/.test(name) ? 'lichtjes rennen' : /Strobe/.test(name) ? 'flitst' : /Jump/.test(name) ? 'springt' : 'vloeit over';
+  return cols ? cols + ' · ' + how : how;
+}
+const MINI_S = 0.2, MINI_W = 80, MINI_H = 42;
+function drawMini(cv, cols, onState = true) {
+  const x = cv.getContext('2d'); x.clearRect(0, 0, cv.width, cv.height);
+  const r = cv.width / MINI_W;
+  TRI.forEach((p, i) => {
+    const c = cols[i], two = Array.isArray(c[0]), xs = p.map(q => q[0]);
+    const g = x.createLinearGradient(Math.min(...xs) * MINI_S * r, 0, Math.max(...xs) * MINI_S * r, 0);
+    const f = v => `rgb(${v.map(Math.round)})`;
+    g.addColorStop(0, f(two ? c[0] : c)); g.addColorStop(1, f(two ? c[1] : c));
+    x.beginPath(); p.forEach((q, j) => x[j ? 'lineTo' : 'moveTo'](q[0] * MINI_S * r, (q[1] - 2) * MINI_S * r)); x.closePath();
+    x.globalCompositeOperation = 'source-over'; x.fillStyle = '#262f42'; x.fill(); // paneel uit
+    if (onState) { x.globalCompositeOperation = 'lighter'; x.fillStyle = g; x.fill(); x.globalCompositeOperation = 'source-over'; }
+  });
+}
+let miniT0 = performance.now(), miniTimer = 0;
+function miniLoop() {
+  clearTimeout(miniTimer);
+  const t = (performance.now() - miniT0) / 1000, vh = innerHeight;
+  for (const cv of document.querySelectorAll('canvas.mini')) {
+    const b = cv.getBoundingClientRect(); if (!b.width || b.bottom < 0 || b.top > vh) continue;
+    const d = cv.dataset;
+    if (d.k === 'lamp') drawMini(cv, simFrame(d.name, d.cat, t));
+    else if (d.k === 'app') { const fx = APP_FX.find(f => f.id === d.id); if (fx) { const c = fx.f(t * (0.25 + S.speed / 25)); drawMini(cv, new Array(12).fill(c)); } }
+    else if (d.k === 'color' && !cv.dataset.done) { drawMini(cv, new Array(12).fill(JSON.parse(d.c))); cv.dataset.done = 1; }
+  }
+  miniTimer = setTimeout(miniLoop, 70);
+}
+const mini = (k, attrs) => `<canvas class="mini" width="${MINI_W * 2}" height="${MINI_H * 2}" data-k="${k}" ${Object.entries(attrs).map(([a, v]) => `data-${a}="${esc(String(v))}"`).join(' ')}></canvas>`;
+
+// ---------- favoriete stijlen ----------
+function curStyle() {
+  const base = { speed: S.speed, bright: S.bright };
+  if (lampActive) { const scene = lampActive[0] === 's', id = +lampActive.slice(1), fi = fxInfo(id, scene); return { ...base, t: 'lamp', id, scene, name: fi.name, cat: fi.cat }; }
+  if (fxActive) { const fx = APP_FX.find(f => f.id === fxActive); return { ...base, t: 'app', id: fxActive, name: fx.n }; }
+  if (modeActive) { const m = S.modes.find(x => x.id === modeActive); return { ...base, t: 'mode', id: modeActive, name: m?.name || 'Modus' }; }
+  if (M.on) return { ...base, t: 'music', music: S.music, src: S.musSrc, name: 'Muziek' };
+  return { ...base, t: 'color', color: [...S.color], name: 'Kleur' };
+}
+function saveStyle() {
+  const st = curStyle(), nm = prompt('Naam van deze stijl', st.name);
+  if (nm === null) return;
+  st.name = nm.trim() || st.name; st.key = Date.now().toString(36);
+  S.styles.unshift(st); save(); renderStyles(); toast('Bewaard in favorieten');
+}
+function applyStyle(st) {
+  S.speed = st.speed ?? S.speed; S.bright = st.bright ?? S.bright; save();
+  for (const k of ['speed', 'bright']) { const el = $('#' + k); if (el) { el.value = S[k]; const v = $('#' + k + 'V'); if (v) v.textContent = S[k] + '%'; } }
+  send(V().bright(S.bright));
+  if (st.t === 'lamp') startLampFx(st.id, st.name, st.scene);
+  else if (st.t === 'app') { const fx = APP_FX.find(f => f.id === st.id); if (fx) startAppFx(fx); }
+  else if (st.t === 'mode') { const m = S.modes.find(x => x.id === st.id); m ? playMode(m) : toast('Deze modus bestaat niet meer'); }
+  else if (st.t === 'music') { S.music = st.music; S.musSrc = st.src; save(); stopAll(); startMusic(); }
+  else pickColor(st.color);
+  setTimeout(() => send(V().speed(S.speed)), 150);
+}
+function styleMini(st) {
+  if (st.t === 'lamp') return mini('lamp', { name: st.name, cat: st.cat });
+  if (st.t === 'app') return mini('app', { id: st.id });
+  if (st.t === 'color') return mini('color', { c: JSON.stringify(st.color) });
+  return `<span class="mini ic">${st.t === 'music' ? ICON.music : ICON.play}</span>`;
+}
+function renderStyles() {
+  const el = $('#styleList'); if (!el) return;
+  el.innerHTML = S.styles.length ? '' : '<p class="hint" style="margin:4px 0 0">Nog geen favorieten. Kies een kleur, effect of muziekshow en tik op de ster.</p>';
+  S.styles.forEach((st, i) => {
+    const b = document.createElement('button'); b.className = 'eff fav';
+    b.innerHTML = `${styleMini(st)}<span>${esc(st.name)}<small>${{ lamp: 'Lamp', app: 'Telefoon', mode: 'Eigen modus', music: 'Muziek', color: 'Kleur' }[st.t]} · ${st.speed}%</small></span>`;
+    let tm, long = false;
+    b.onpointerdown = () => { long = false; tm = setTimeout(() => { long = true; if (confirm(`"${st.name}" uit favorieten halen?`)) { S.styles.splice(i, 1); save(); renderStyles(); } }, 650); };
+    b.onpointerup = b.onpointerleave = () => clearTimeout(tm);
+    b.onclick = () => { if (!long) applyStyle(st); };
+    el.appendChild(b);
+  });
+}
 const swatch = cols => `<i class="swc" style="background:${cols.length > 1 ? `linear-gradient(135deg,${cols.map(c => `rgb(${c})`).join(',')})` : `rgb(${cols[0]})`}"></i>`;
 const fxCols = (name, cat) => (cat === 'Scenes' ? (SCENE_PAL[name] || 'RGB') : simColors(name)).split('').map(c => CC[c]).filter(c => c.some(v => v));
 const APP_COLS = { regenboog: 'RYGCBP', ademen: 'C', vuur: 'ROY', oceaan: 'BC', zonsop: 'POY', politie: 'RB', strobo: 'WK', disco: 'RGBP', kerst: 'RG', party: 'PYC', kaars: 'OY', liefde: 'RP' };
@@ -549,7 +637,7 @@ function renderFx() {
   const ga = $('#appEffects'); ga.innerHTML = '';
   for (const fx of APP_FX) {
     const b = document.createElement('button'); b.className = 'eff' + (fxActive === fx.id ? ' act' : '');
-    b.innerHTML = `${swatch(cl(APP_COLS[fx.id] || 'W'))}<span>${fx.n}</span>`;
+    b.innerHTML = `${mini('app', { id: fx.id })}<span>${fx.n}</span>`;
     b.onclick = () => fxActive === fx.id ? (stopAll(), outColor(S.color), setLabel('')) : startAppFx(fx);
     ga.appendChild(b);
   }
@@ -565,15 +653,15 @@ function renderFx() {
   for (const [n, name] of list) {
     const key = (scene ? 's' : 'e') + n;
     const b = document.createElement('button'); b.className = 'eff' + (lampActive === key ? ' act' : '');
-    b.innerHTML = `${swatch(melk ? fxCols(name, S.fxCat) : cl('RGB'))}<span>${esc(name)}</span>`;
+    b.innerHTML = melk ? `${mini('lamp', { name, cat: S.fxCat })}<span>${esc(name)}<small>${fxDesc(name, S.fxCat)}</small></span>` : `${swatch(cl('RGB'))}<span>${esc(name)}</span>`;
     b.onclick = () => startLampFx(n, name, scene);
     gl.appendChild(b);
   }
-  renderModes();
+  renderModes(); renderStyles();
 }
 $$('#effSeg button').forEach(b => b.onclick = () => {
   $$('#effSeg button').forEach(x => x.classList.toggle('act', x === b));
-  for (const s of ['lamp', 'app', 'modes']) $('#eff-' + s).style.display = b.dataset.s === s ? '' : 'none';
+  for (const s of ['fav', 'lamp', 'app', 'modes']) $('#eff-' + s).style.display = b.dataset.s === s ? '' : 'none';
 });
 
 // ---------- mijn modi (zelf gemaakt: reeks kleuren en effecten) ----------
@@ -1300,3 +1388,6 @@ else if (navigator.bluetooth?.getDevices) { // automatisch opnieuw verbinden met
   }).catch(() => {});
 }
 if (!NATIVE && 'serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+
+$('#btnFav').onclick = saveStyle;
+miniLoop();
