@@ -1,0 +1,26 @@
+{
+  "name": "Licht",
+  "identifier": "io.github.henri123455.licht",
+  "subtitle": "Je LED-panelen aansturen",
+  "iconURL": "https://raw.githubusercontent.com/Henri123455/licht-iphone/main/resources/icon-1024.png",
+  "apps": [
+    {
+      "name": "Licht",
+      "bundleIdentifier": "nl.licht.lamp",
+      "developerName": "Henri123455",
+      "subtitle": "Kleuren, effecten en lichtshows op muziek",
+      "localizedDescription": "Bestuur je LED-driehoeken: kleuren, alle lampeffecten, eigen modi en een lichtshow op de beat van je muziek.",
+      "iconURL": "https://raw.githubusercontent.com/Henri123455/licht-iphone/main/resources/icon-1024.png",
+      "tintColor": "35E0C8",
+      "versions": [
+        {
+          "version": "1.11",
+          "date": "2026-12-08T20:54:35.105Z",
+          "size": 744858,
+          "downloadURL": "https://github.com/Henri123455/licht-iphone/releases/download/v1.11/Licht.ipa",
+          "minOSVersion": "14.0"
+        }
+      ]
+    }
+  ]
+}
