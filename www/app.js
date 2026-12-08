@@ -5,9 +5,14 @@ const $$ = s => [...document.querySelectorAll(s)];
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const DEMO = new URLSearchParams(location.search).has('demo');
+const svgI = d => `<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
+const ICON = {
+  play: svgI('<path d="M7 5l12 7-12 7z" fill="currentColor"/>'), stop: svgI('<rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor"/>'),
+  music: svgI('<path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/>'),
+};
 
 // ---------- opslag ----------
-const DEF = { variant: '', color: [53, 224, 200], bright: 100, cct: 50, speed: 60, sens: 55, favs: [], lampNames: {}, music: 'kleur', lastName: '', lastId: '', spClient: '', spAuto: true, modes: [], fxCat: 'Basic', micLamp: false, micLampSens: 60, micStyle: 0, showLampMic: false };
+const DEF = { variant: '', color: [53, 224, 200], bright: 100, cct: 50, speed: 60, sens: 55, favs: [], lampNames: {}, music: 'slim', musSrc: 'phone', lastName: '', lastId: '', spClient: '', spAuto: true, modes: [], fxCat: 'Basic', micLamp: false, micLampSens: 60, micStyle: 0, showLampMic: false };
 const S = Object.assign({}, DEF, JSON.parse(localStorage.getItem('licht') || '{}'));
 const save = () => localStorage.setItem('licht', JSON.stringify(S));
 
@@ -154,7 +159,7 @@ async function nativeConnect() {
       .sort((a, b) => (KNOWN.test(b.name) - KNOWN.test(a.name)) || b.rssi - a.rssi);
     $('#sheet').innerHTML = `<h2>Kies je lamp</h2><p>${list.length ? 'Tik op je lamp.' : 'Zoeken… Zorg dat de lamp aan staat en Magic-Lantern dicht is.'}</p>
       <div style="display:flex;flex-direction:column;gap:8px;max-height:45vh;overflow:auto;margin-bottom:12px">${list.map(d =>
-        `<button class="eff" data-id="${esc(d.id)}"><i>💡</i><span>${esc(d.name || 'Onbekend apparaat')}</span><small style="color:var(--dim)">${d.rssi > -60 ? 'dichtbij' : d.rssi > -80 ? 'in de buurt' : 'ver'}</small></button>`).join('')}</div>
+        `<button class="eff" data-id="${esc(d.id)}"><i class="swc" style="background:var(--acc)"></i><span>${esc(d.name || 'Onbekend apparaat')}</span><small style="color:var(--dim)">${d.rssi > -60 ? 'dichtbij' : d.rssi > -80 ? 'in de buurt' : 'ver'}</small></button>`).join('')}</div>
       <div class="btns"><button class="big sec" id="scAll">${showAll ? 'Alleen lampen' : 'Alles tonen'}</button><button class="big sec" id="scStop">Annuleer</button></div>`;
     $$('#sheet [data-id]').forEach(b => b.onclick = () => finish(found.get(b.dataset.id)));
     $('#scAll').onclick = () => { showAll = !showAll; draw(); };
@@ -311,23 +316,36 @@ const TRI = (() => { // jouw vorm: 12 driehoeken (foto 8 dec)
   for (let i = 0; i < 7; i++) raw.push(i % 2 ? up(i / 2, H) : dn(i / 2, H)); // midden: 7
   raw.push(dn(1.5, 2 * H));                                               // onder: 1
   return raw.map(t => { const cx = (t[0][0] + t[1][0] + t[2][0]) / 3, cy = (t[0][1] + t[1][1] + t[2][1]) / 3;
-    return t.map(([x, y]) => [20 + (cx + (x - cx) * 0.9 + 0.5) * U, 8 + (cy + (y - cy) * 0.9) * U]); });
+    const q = t.map(([x, y]) => [cx + (x - cx) * 0.86, cy + (y - cy) * 0.86]), c = 0.13, poly = [];
+    for (let i = 0; i < 3; i++) { const p = q[i], a = q[(i + 2) % 3], b = q[(i + 1) % 3]; // elke hoek schuin afknippen
+      poly.push([p[0] + (a[0] - p[0]) * c, p[1] + (a[1] - p[1]) * c], [p[0] + (b[0] - p[0]) * c, p[1] + (b[1] - p[1]) * c]); }
+    return poly.map(([x, y]) => [20 + (x + 0.5) * U, 8 + y * U]); });
 })();
-function drawPreview(cols) {
+function drawPreview(cols) { // cols: per paneel [r,g,b] of [[r,g,b],[r,g,b]] (verloop binnen het paneel)
   const svg = $('#preview');
   if (!svg.firstChild) {
-    svg.innerHTML = `<defs><filter id="gl" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="7"/></filter></defs><g id="glow" filter="url(#gl)" opacity=".75"></g><g id="tris"></g>`;
-    const mk = () => TRI.map(p => `<polygon points="${p.map(q => q.join(',')).join(' ')}" />`).join('');
-    $('#glow').innerHTML = mk(); $('#tris').innerHTML = mk();
+    const pts = p => p.map(q => q.map(v => v.toFixed(1)).join(',')).join(' ');
+    const grads = TRI.map((p, i) => { const xs = p.map(q => q[0]); return `<linearGradient id="pg${i}" gradientUnits="userSpaceOnUse" x1="${Math.min(...xs)}" y1="0" x2="${Math.max(...xs)}" y2="0"><stop offset="0"/><stop offset="1"/></linearGradient>`; }).join('');
+    svg.innerHTML = `<defs>${grads}
+      <filter id="gl" x="-60%" y="-60%" width="220%" height="220%"><feGaussianBlur stdDeviation="9"/></filter>
+      <radialGradient id="hot" cx=".5" cy=".55" r=".55"><stop offset="0" stop-color="#fff" stop-opacity=".38"/><stop offset=".6" stop-color="#fff" stop-opacity=".08"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>
+      <linearGradient id="rim" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".22"/></linearGradient></defs>
+      <g id="glow" filter="url(#gl)" opacity=".85">${TRI.map((p, i) => `<polygon points="${pts(p)}" fill="url(#pg${i})" stroke="url(#pg${i})" stroke-width="10" stroke-linejoin="round"/>`).join('')}</g>
+      <g id="tris">${TRI.map((p, i) => `<polygon points="${pts(p)}" fill="url(#pg${i})" stroke="url(#pg${i})" stroke-width="4" stroke-linejoin="round"/>`).join('')}</g>
+      <g>${TRI.map(p => `<polygon points="${pts(p)}" fill="url(#hot)" stroke="none"/><polygon points="${pts(p)}" fill="url(#rim)" stroke="none"/>`).join('')}</g>`;
+    previewStops = TRI.map((_, i) => [...svg.querySelectorAll(`#pg${i} stop`)]);
   }
   if (!cols && simCur) return; // effect-animatie loopt
-  const k = power ? S.bright / 100 : 0, sc = c => `rgb(${c.map(v => Math.round(v * (0.15 + 0.85 * k)))})`;
-  const fill = i => !power ? '#1a2234' : sc(cols ? cols[i] : out);
-  const tris = $$('#tris polygon'), glow = $$('#glow polygon');
-  tris.forEach((p, i) => { p.setAttribute('fill', fill(i)); p.setAttribute('stroke', '#0b1220'); p.setAttribute('stroke-width', '3'); });
-  glow.forEach((p, i) => p.setAttribute('fill', power ? fill(i) : 'transparent'));
+  const k = power ? S.bright / 100 : 0, sc = c => power ? `rgb(${c.map(v => Math.round(v * (0.12 + 0.88 * k)))})` : '#161d2c';
+  previewStops.forEach((st, i) => {
+    const c = cols ? cols[i] : out, two = Array.isArray(c[0]);
+    st[0].setAttribute('stop-color', sc(two ? c[0] : c)); st[1].setAttribute('stop-color', sc(two ? c[1] : c));
+  });
+  $('#glow').style.opacity = power ? .85 : 0;
   if (!cols) document.documentElement.style.setProperty('--glow', `rgb(${out})`);
 }
+let previewStops = [];
+const TRI_SIDE = TRI.map(p => Math.sign(p.reduce((a, q) => a + q[0], 0) / p.length - 200) || 1);
 function setLabel(t) { $('#prevLbl').textContent = t || ''; }
 
 // ---------- kleurenwiel ----------
@@ -446,7 +464,9 @@ function startAppFx(fx) {
 function stopAppFx() { clearTimeout(fxTimer); fxTimer = null; fxActive = null; }
 
 // ---------- lampeffecten nabootsen op de demo-lamp ----------
-const CHAIN = [0, 1, 4, 5, 6, 11, 7, 8, 9, 10, 2, 3]; // volgorde van de panelen (links boven -> rechts boven)
+// stroom loopt vanaf het paneel midden onder, tegelijk naar links boven en rechts boven
+// stap per paneel (index = paneel): 0..6
+const DEPTH = [6, 5, 6, 5, 4, 3, 2, 1, 2, 3, 4, 0];
 const CC = { R: [255, 0, 0], G: [0, 255, 0], B: [0, 0, 255], Y: [255, 200, 0], C: [0, 230, 255], P: [170, 0, 255], W: [255, 255, 255], O: [255, 110, 0], K: [0, 0, 0] };
 const WORD = { Red: 'R', Green: 'G', Blue: 'B', Yellow: 'Y', Cyan: 'C', Purple: 'P', White: 'W' };
 const SCENE_PAL = {
@@ -461,28 +481,29 @@ function simColors(name) {
   const w = Object.keys(WORD).find(k => name.includes(k)); return w ? WORD[w] : 'RGBYCPW';
 }
 function simFrame(name, cat, t) {
-  const back = /Back|Close/.test(name) ? -1 : 1, n = 12;
+  const back = /Back|Close/.test(name) ? -1 : 1, n = 7;
   const pal = (cat === 'Scenes' ? (SCENE_PAL[name] || 'RGB') : simColors(name)).split('').map(c => CC[c]);
   const sp = 0.25 + S.speed / 100 * 2.6, x = t * sp; // stappen per seconde-ish
   const pc = i => pal[((i % pal.length) + pal.length) % pal.length];
-  const out = new Array(n);
-  const set = f => { for (let k = 0; k < n; k++) out[CHAIN[k]] = f(k); };
+  const out12 = new Array(12);
+  const set = f => { for (let i = 0; i < 12; i++) out12[i] = f(DEPTH[i]); };
+  const setG = f => { for (let i = 0; i < 12; i++) { const d = DEPTH[i], a = f(d - 0.45), b = f(d + 0.45); out12[i] = TRI_SIDE[i] < 0 ? [b, a] : [a, b]; } }; // verloop binnen een paneel (richting naar buiten)
   const smooth = u => { const i = Math.floor(u), f = u - i; return mix(pc(i), pc(i + 1), f); };
-  if (cat === 'Scenes') { set(k => smooth(x * 0.5 + k * 0.25 * back).map(v => v * (name === 'Fire' || name === 'Candlelight' ? 0.6 + 0.4 * Math.random() : 1))); return out; }
+  if (cat === 'Scenes') { setG(k => smooth(x * 0.5 - k * 0.25 * back).map(v => v * (name === 'Fire' || name === 'Candlelight' ? 0.6 + 0.4 * Math.random() : 1))); return out12; }
   if (/Run/.test(cat) || /Running|Run Back/.test(name)) {
     const dotM = name.match(/-Dot in/), pos = ((Math.floor(x * 3) * back) % n + n) % n;
-    set(k => k === pos ? (dotM ? pc(0) : pc(Math.floor(x / 4))) : (dotM ? pc(1).map(v => v * 0.5) : [0, 0, 0])); return out;
+    set(k => k === pos ? (dotM ? pc(0) : pc(Math.floor(x / 4))) : (dotM ? pc(1).map(v => v * 0.5) : [0, 0, 0])); return out12;
   }
-  if (cat === 'Tail') { const head = x * 3 * back; set(k => { const d = ((head - k) % n + n) % n; return pc(Math.floor(x / 4)).map(v => v * Math.max(0, 1 - d / 4)); }); return out; }
-  if (cat === 'Flow') { const p = ((x * 2 * back) % n + n) % n; set(k => { const d = Math.min(Math.abs(k - p), n - Math.abs(k - p)); return d < 2 ? pal[1] || pal[0] : CC.W; }); return out; }
-  if (cat === 'Water' || /Wave|Magic/.test(name)) { set(k => smooth(x + k * 0.35 * back)); return out; }
+  if (cat === 'Tail') { const head = x * 3 * back; setG(k => { const d = ((head - k) % n + n) % n; return pc(Math.floor(x / 4)).map(v => v * Math.max(0, 1 - d / 4)); }); return out12; }
+  if (cat === 'Flow') { const p = ((x * 2 * back) % n + n) % n; setG(k => { const d = Math.min(Math.abs(k - p), n - Math.abs(k - p)); return mix(pal[1] || pal[0], CC.W, clamp(d - 1, 0, 1)); }); return out12; }
+  if (cat === 'Water' || /Wave|Magic/.test(name)) { setG(k => smooth(x - k * 0.35 * back)); return out12; }
   if (cat === 'Curtain' || /Flush/.test(name)) {
     const step = Math.floor(x * 2), cyc = Math.floor(step / 7), f = step % 7; // 0..6 panelen vanaf het midden of de randen
-    set(k => { const d = Math.abs(k - 5.5) - 0.5; const lit = /Close/.test(name) ? 6 - d <= f : d <= f; return lit ? pc(cyc) : [0, 0, 0]; }); return out;
+    set(k => { const lit = /Close/.test(name) ? 6 - k <= f : k <= f; return lit ? pc(cyc) : [0, 0, 0]; }); return out12;
   }
-  if (/Race|Marquee/.test(name)) { set(k => (Math.floor(k / 2) + Math.floor(x * 2) * back) % 3 === 0 ? pc(Math.floor(x / 3)) : [0, 0, 0]); return out; }
-  if (/Strobe/.test(name)) { const on = Math.floor(x * 4) % 2 === 0; set(() => on ? pc(Math.floor(x * 2)) : [0, 0, 0]); return out; }
-  if (/Jump/.test(name)) { set(() => pc(Math.floor(x))); return out; }
+  if (/Race|Marquee/.test(name)) { set(k => ((k + Math.floor(x * 2) * -back) % 3 + 3) % 3 === 0 ? pc(Math.floor(x / 3)) : [0, 0, 0]); return out12; }
+  if (/Strobe/.test(name)) { const on = Math.floor(x * 4) % 2 === 0; set(() => on ? pc(Math.floor(x * 2)) : [0, 0, 0]); return out12; }
+  if (/Jump/.test(name)) { set(() => pc(Math.floor(x))); return out12; }
   set(() => smooth(x * 0.6)); return out; // Gradual, Trans, Energy, Auto
 }
 let simRaf = 0, simCur = null;
@@ -500,6 +521,11 @@ function fxInfo(id, scene) { // naam + groep van een lampeffect
   return { name: 'Effect ' + id, cat: 'Basic' };
 }
 
+const swatch = cols => `<i class="swc" style="background:${cols.length > 1 ? `linear-gradient(135deg,${cols.map(c => `rgb(${c})`).join(',')})` : `rgb(${cols[0]})`}"></i>`;
+const fxCols = (name, cat) => (cat === 'Scenes' ? (SCENE_PAL[name] || 'RGB') : simColors(name)).split('').map(c => CC[c]).filter(c => c.some(v => v));
+const APP_COLS = { regenboog: 'RYGCBP', ademen: 'C', vuur: 'ROY', oceaan: 'BC', zonsop: 'POY', politie: 'RB', strobo: 'WK', disco: 'RGBP', kerst: 'RG', party: 'PYC', kaars: 'OY', liefde: 'RP' };
+const MUS_COLS = { slim: 'RYGCBP', kleur: 'RGB', puls: 'C', regenboog: 'RYGCBP', flits: 'WC', spotify: 'GC' };
+const cl = str => str.split('').map(c => CC[c] || CC.W);
 // ---------- effecten in de lamp ----------
 // ---------- effecten in de lamp ----------
 const CAT_NL = { Basic: 'Basis', Curtain: 'Gordijn', Trans: 'Overgang', Water: 'Water', Flow: 'Stroom', Tail: 'Staart', Run: 'Rennen', RunBack: 'Terug', Scenes: 'Scènes' };
@@ -523,7 +549,7 @@ function renderFx() {
   const ga = $('#appEffects'); ga.innerHTML = '';
   for (const fx of APP_FX) {
     const b = document.createElement('button'); b.className = 'eff' + (fxActive === fx.id ? ' act' : '');
-    b.innerHTML = `<i>${fx.i}</i><span>${fx.n}</span>`;
+    b.innerHTML = `${swatch(cl(APP_COLS[fx.id] || 'W'))}<span>${fx.n}</span>`;
     b.onclick = () => fxActive === fx.id ? (stopAll(), outColor(S.color), setLabel('')) : startAppFx(fx);
     ga.appendChild(b);
   }
@@ -539,7 +565,7 @@ function renderFx() {
   for (const [n, name] of list) {
     const key = (scene ? 's' : 'e') + n;
     const b = document.createElement('button'); b.className = 'eff' + (lampActive === key ? ' act' : '');
-    b.innerHTML = `<i>${melk ? fxIcon(name) : '✨'}</i><span>${esc(name)}</span>`;
+    b.innerHTML = `${swatch(melk ? fxCols(name, S.fxCat) : cl('RGB'))}<span>${esc(name)}</span>`;
     b.onclick = () => startLampFx(n, name, scene);
     gl.appendChild(b);
   }
@@ -588,7 +614,7 @@ function renderModes() {
   for (const m of S.modes) {
     const row = document.createElement('div'); row.className = 'moderow' + (modeActive === m.id ? ' act' : '');
     const dots = m.steps.slice(0, 8).map(s => `<b style="background:${s.type === 'effect' ? 'conic-gradient(red,yellow,lime,cyan,blue,magenta,red)' : s.color}"></b>`).join('');
-    row.innerHTML = `<button class="mplay">${modeActive === m.id ? '⏹' : '▶'}</button><div class="minfo"><span>${esc(m.name)}</span><div class="mdots">${dots}</div></div><button class="medit">Bewerk</button>`;
+    row.innerHTML = `<button class="mplay">${modeActive === m.id ? ICON.stop : ICON.play}</button><div class="minfo"><span>${esc(m.name)}</span><div class="mdots">${dots}</div></div><button class="medit">Bewerk</button>`;
     row.querySelector('.mplay').onclick = () => modeActive === m.id ? (stopAll(), outColor(S.color), setLabel('')) : playMode(m);
     row.querySelector('.medit').onclick = () => editMode(m);
     el.appendChild(row);
@@ -604,7 +630,7 @@ function drawEditor() {
   $('#sheet').innerHTML = `<h2>Eigen modus</h2>
     <input type="text" id="mName" value="${esc(m.name)}" style="margin-bottom:10px">
     <div class="steps">${m.steps.map((s, i) => s.type === 'effect'
-      ? `<div class="step"><span class="sn">${i + 1}</span><span style="flex:1">✨ ${esc(s.name)}</span><input type="number" min="0.3" step="0.5" value="${s.dur}" data-dur="${i}"><small>sec</small><button data-del="${i}">✕</button></div>`
+      ? `<div class="step"><span class="sn">${i + 1}</span><span style="flex:1;display:flex;gap:8px;align-items:center">${swatch(cl('RGB'))}${esc(s.name)}</span><input type="number" min="0.3" step="0.5" value="${s.dur}" data-dur="${i}"><small>sec</small><button data-del="${i}">✕</button></div>`
       : `<div class="step"><span class="sn">${i + 1}</span><input type="color" value="${s.color}" data-col="${i}"><label class="fd"><input type="checkbox" ${s.fade ? 'checked' : ''} data-fade="${i}"> vloeien</label><input type="number" min="0.3" step="0.5" value="${s.dur}" data-dur="${i}"><small>sec</small><button data-del="${i}">✕</button></div>`).join('')}</div>
     <div class="btns" style="margin:10px 0"><button class="big sec" id="mAddC">+ Kleur</button><button class="big sec" id="mAddE" ${effName ? '' : 'disabled style="opacity:.45"'}>+ Effect</button></div>
     <p class="hint" style="margin:0 0 12px">${effName ? `+ Effect voegt het lampeffect toe dat nu aan staat: <b>${esc(effName)}</b>.` : 'Wil je een lampeffect toevoegen? Zet het eerst aan bij Effecten → Lamp.'}</p>
@@ -631,14 +657,14 @@ const MUSIC = [
   { id: 'flits', i: '⚡', n: 'Witte flits op beat' },
   { id: 'spotify', i: '🎧', n: 'Spotify-kleuren op beat' },
 ];
-if (!MUSIC.some(m => m.id === S.music)) S.music = 'slim';
+if (!MUSIC.some(m => m.id === S.music) || !S.mv2) { S.music = 'slim'; S.mv2 = 1; }
 const LAT = 0.07; // seconden vertraging Bluetooth + lamp: beats worden zo veel eerder verstuurd
 const M = { on: false, timer: 0, sendT: 0 };
 function renderMusic() {
   const g = $('#musicModes'); g.innerHTML = '';
   for (const m of MUSIC) {
     const b = document.createElement('button'); b.className = 'eff' + (S.music === m.id ? ' act' : '');
-    b.innerHTML = `<i>${m.i}</i><span>${m.n}</span>`;
+    b.innerHTML = `${swatch(m.id === 'puls' || m.id === 'flits' ? [S.color, ...(m.id === 'flits' ? [CC.W] : [])] : cl(MUS_COLS[m.id] || 'W'))}<span>${m.n}</span>`;
     b.onclick = () => { S.music = m.id; save(); renderMusic(); };
     g.appendChild(b);
   }
@@ -812,6 +838,7 @@ function colorFrame(ev, t, dt, A) {
 async function startMusic() {
   stopAppFx(); stopMode(); lampActive = null; renderFx();
   if (S.micLamp && V().mic) { S.micLamp = false; save(); send(V().mic(false)); renderLampMic(); }
+  if (S.musSrc === 'spotify') return startSpotifyShow();
   const test = new URLSearchParams(location.search).get('testaudio');
   let src;
   M.ctx = new (window.AudioContext || window.webkitAudioContext)();
@@ -843,9 +870,54 @@ async function startMusic() {
     if (!fx && (ev.beat || ev.drop || now - M.sendT > 45)) { M.sendT = now; outColor(c); }
   }, 12);
 }
+function spotifyAnalyzer() { // zelfde info als de microfoon, maar uit Spotify: tempo + plek in het nummer
+  const A = { bpm: 0, period: 0.5, conf: 0, env: 0.7, beatN: 0, lastIdx: -1, song: null };
+  A.frame = () => {
+    const T = SP.track, ev = { beat: false, bar: false, drop: false, quiet: false, low: false, mid: false };
+    if (!T || !T.playing) { A.env *= 0.95; ev.quiet = true; return ev; }
+    if (A.song !== T.id) { A.song = T.id; A.lastIdx = -1; }
+    if (!T.bpm) { A.bpm = 0; A.conf = 0; A.env = 0.55; ev.quiet = true; return ev; }
+    A.bpm = T.bpm; A.period = 60 / T.bpm; A.conf = 1;
+    const idx = Math.floor((spPos() + LAT) / A.period); // beatnummer in het liedje (iets vooruit: Bluetooth-vertraging)
+    if (idx !== A.lastIdx) {
+      if (A.lastIdx >= 0 && idx > A.lastIdx && idx - A.lastIdx < 4) {
+        ev.beat = true; ev.low = true; A.beatN = idx;
+        ev.bar = idx % 4 === 0;
+        const bar = Math.floor(idx / 4);
+        ev.drop = ev.bar && bar > 0 && bar % 32 === 0; // nieuw deel van het nummer (elke 32 maten)
+        if (idx % 2 === 1) ev.mid = true;
+      }
+      A.lastIdx = idx;
+    }
+    const bar = Math.floor(idx / 4);
+    ev.quiet = bar < 8; // intro rustig
+    A.env = ev.quiet ? 0.45 : 0.75;
+    return ev;
+  };
+  return A;
+}
+async function startSpotifyShow() {
+  if (!SP.tok) { toast('Koppel eerst Spotify'); return spLogin(); }
+  spStart(true);
+  M.A = spotifyAnalyzer(); M.on = true; M.ctx = null; if (!power) setPower(true);
+  try { M.wake = await navigator.wakeLock?.request('screen'); } catch {}
+  $('#btnMic').textContent = '⏹ Stop'; setLabel('Spotify-show');
+  const t0 = performance.now(); let last = 0;
+  M.timer = setInterval(() => {
+    if (!M.on) return;
+    const t = (performance.now() - t0) / 1000, dt = Math.max(0.001, t - last); last = t;
+    const ev = M.A.frame(t), c = lightFrame(ev, t, dt, M.A) || LOOK.lastC || [0, 0, 0], fx = !!LOOK.fx; if (!fx) LOOK.lastC = c;
+    const A = M.A, T = SP.track;
+    $('#meter').style.width = Math.round(A.env * 100) + '%';
+    const bt = $('#beat'); bt.style.background = `rgb(${c.map(Math.round)})`; bt.style.transform = `scale(${1 + LOOK.pulse * 0.3})`;
+    $('#mInfo').textContent = !T ? 'Speel iets af op Spotify' : !T.playing ? 'Gepauzeerd' : A.bpm ? Math.round(A.bpm) + ' BPM · Spotify' + (fx ? ' · effect' : '') : 'Tempo zoeken…';
+    const now = performance.now();
+    if (!fx && (ev.beat || ev.drop || now - M.sendT > 45)) { M.sendT = now; outColor(c); }
+  }, 12);
+}
 function stopMusic() {
   if (!M.on) return; M.on = false; clearInterval(M.timer); if (simCur) simStop(); if (LOOK.fx === 'mic') send(V().mic(false)); LOOK.fx = 0; LOOK.barN = 0; LOOK.dropUntil = 0; LOOK.calmFx = 0;
-  M.stream?.getTracks().forEach(t => t.stop()); M.el?.pause(); M.el = null; M.ctx?.close(); M.wake?.release?.().catch(() => {});
+  M.stream?.getTracks().forEach(t => t.stop()); M.stream = null; M.el?.pause(); M.el = null; try { M.ctx?.close(); } catch {} M.ctx = null; if (SP.tok) spStart(); M.wake?.release?.().catch(() => {});
   $('#btnMic').textContent = '▶ Start'; $('#meter').style.width = '0'; $('#beat').style.transform = ''; $('#mInfo').textContent = '';
   setLabel('');
 }
@@ -885,14 +957,37 @@ async function spApi(path) {
   return r.ok ? r.json() : null;
 }
 function spLogout() { SP.tok = null; localStorage.removeItem('licht_sp'); clearInterval(SP.timer); SP.track = null; renderSpotify(); }
-function spStart() { clearInterval(SP.timer); spPoll(); SP.timer = setInterval(spPoll, 4000); }
+function spStart(fast) { clearInterval(SP.timer); spPoll(); SP.timer = setInterval(spPoll, fast ? 2000 : 4000); }
+function spPos() { const T = SP.track; if (!T) return 0; return (T.progress + (T.playing ? performance.now() - T.at : 0)) / 1000; }
+function jsonp(url) {
+  return new Promise(res => {
+    const cb = 'dz' + Math.random().toString(36).slice(2), sc = document.createElement('script');
+    const done = v => { delete window[cb]; sc.remove(); res(v); };
+    window[cb] = done; sc.onerror = () => done(null); setTimeout(() => done(null), 6000);
+    sc.src = url + (url.includes('?') ? '&' : '?') + 'output=jsonp&callback=' + cb; document.head.appendChild(sc);
+  });
+}
+async function songTempo(T, it) { // tempo van het nummer opzoeken (Deezer kent de BPM van de meeste nummers)
+  let bpm = 0;
+  const isrc = it.external_ids?.isrc;
+  if (isrc) { const d = await jsonp('https://api.deezer.com/2.0/track/isrc:' + encodeURIComponent(isrc)); bpm = d?.bpm || 0; }
+  if (!bpm) {
+    const q = `artist:"${(it.artists?.[0]?.name || '').replace(/"/g, '')}" track:"${it.name.replace(/"/g, '')}"`;
+    const r = await jsonp('https://api.deezer.com/search?q=' + encodeURIComponent(q) + '&limit=1');
+    const id = r?.data?.[0]?.id; if (id) { const d = await jsonp('https://api.deezer.com/track/' + id); bpm = d?.bpm || 0; }
+  }
+  if (bpm) { while (bpm < 80) bpm *= 2; while (bpm > 180) bpm /= 2; }
+  T.bpm = bpm; log('tempo', it.name, bpm || 'onbekend');
+}
 async function spPoll() {
   const j = await spApi('/me/player/currently-playing');
   const it = j && j.item;
   if (!it) { if (SP.track) { SP.track = null; renderSpotify(); } return; }
-  if (SP.track?.id === it.id) { SP.track.playing = j.is_playing; return; }
+  const at = performance.now() - 150; // ongeveer de tijd van het antwoord
+  if (SP.track?.id === it.id) { const T = SP.track; T.playing = j.is_playing; T.progress = j.progress_ms; T.at = at; return; }
   const img = (it.album?.images || []).slice(-2)[0]?.url || it.album?.images?.[0]?.url;
-  SP.track = { id: it.id, name: it.name, artist: (it.artists || []).map(a => a.name).join(', '), img, playing: j.is_playing };
+  SP.track = { id: it.id, name: it.name, artist: (it.artists || []).map(a => a.name).join(', '), img, playing: j.is_playing, progress: j.progress_ms, at, dur: it.duration_ms, bpm: 0 };
+  songTempo(SP.track, it);
   SP.palette = img ? await paletteOf(img) : [];
   SP.pi = 0; renderSpotify();
   if (!M.on && S.spAuto && SP.palette.length) outColor(SP.palette[0]);
@@ -920,9 +1015,9 @@ function paletteOf(url) {
 function spNextColor() { if (!SP.palette.length) return null; SP.pi = (SP.pi + 1) % SP.palette.length; return SP.palette[SP.pi]; }
 function renderSpotify() {
   const el = $('#spCard'); if (!el) return;
-  if (!SP.tok) { el.innerHTML = `<div class="sprow"><div class="spic">🎧</div><div style="flex:1;min-width:0"><b>Spotify</b><small style="white-space:normal">Kleuren van de albumhoes</small></div><button class="pill acc" id="spIn">Koppelen</button></div>`; $('#spIn').onclick = spLogin; return; }
+  if (!SP.tok) { el.innerHTML = `<div class="sprow"><div class="spic">${ICON.music}</div><div style="flex:1;min-width:0"><b>Spotify</b><small style="white-space:normal">Kleuren van de albumhoes</small></div><button class="pill acc" id="spIn">Koppelen</button></div>`; $('#spIn').onclick = spLogin; return; }
   const t = SP.track;
-  el.innerHTML = `<div class="sprow">${t?.img ? `<img src="${esc(t.img)}" class="spimg">` : '<div class="spic">🎧</div>'}<div style="flex:1;min-width:0"><b>${t ? esc(t.name) : 'Spotify'}</b><small>${t ? esc(t.artist) : 'Niets aan het spelen'}</small></div><button class="pill" id="spOut">Ontkoppel</button></div>
+  el.innerHTML = `<div class="sprow">${t?.img ? `<img src="${esc(t.img)}" class="spimg">` : '<div class="spic">' + ICON.music + '</div>'}<div style="flex:1;min-width:0"><b>${t ? esc(t.name) : 'Spotify'}</b><small>${t ? esc(t.artist) : 'Niets aan het spelen'}</small></div><button class="pill" id="spOut">Ontkoppel</button></div>
     ${SP.palette.length ? `<div class="sppal">${SP.palette.map(c => `<button style="background:rgb(${c})" data-c="${c}"></button>`).join('')}</div>` : ''}
     <label class="fd" style="margin-top:10px;display:flex"><input type="checkbox" id="spAuto" ${S.spAuto ? 'checked' : ''}>&nbsp;Kleur wisselt mee met elk liedje</label>`;
   $('#spOut').onclick = spLogout;
@@ -949,23 +1044,26 @@ function renderSpotify() {
 const MIC_STYLES = ['Pulse', 'Springen', 'Knipperen', 'Vloeien', 'Rennen', 'Golf', 'Strobe', 'Regenboog'];
 function lampMicOn(style) { send(V().mic(true)); send(V().micSens(S.micLampSens)); if (V().micStyle) send(V().micStyle(style)); }
 function renderLampMic() {
-  const ok = !!V().mic; $('#musSeg').style.display = ok ? '' : 'none'; if (!ok) return;
+  const ok = !!V().mic; $('#musSeg [data-s=lamp]').style.display = ok ? '' : 'none'; if (!ok) return;
   $('#lampMic').textContent = S.micLamp ? '⏹ Stop' : '▶ Start';
   const g = $('#micStyles'); g.innerHTML = '';
   MIC_STYLES.forEach((n, i) => {
     const b = document.createElement('button'); b.className = 'eff' + (S.micLamp && S.micStyle === i ? ' act' : '');
-    b.innerHTML = `<i>🎵</i><span>${n}</span>`;
+    b.innerHTML = `${swatch(cl(['C', 'RGB', 'WK', 'BCP', 'RYG', 'BC', 'WK', 'RYGCBP'][i]))}<span>${n}</span>`;
     b.onclick = () => { S.micStyle = i; save(); if (!S.micLamp) $('#lampMic').click(); else { lampMicOn(i); renderLampMic(); } };
     g.appendChild(b);
   });
   $('#showLampMic').checked = S.showLampMic;
 }
 $('#showLampMic').onchange = e => { S.showLampMic = e.target.checked; save(); };
-$$('#musSeg button').forEach(b => b.onclick = () => {
-  $$('#musSeg button').forEach(x => x.classList.toggle('act', x === b));
-  $('#mus-phone').style.display = b.dataset.s === 'phone' ? '' : 'none';
-  $('#mus-lamp').style.display = b.dataset.s === 'lamp' ? '' : 'none';
-});
+function setMusSrc(src) {
+  if (M.on && src !== S.musSrc) { stopMusic(); outColor(S.color); }
+  if (src !== 'lamp') { S.musSrc = src; save(); }
+  $$('#musSeg button').forEach(x => x.classList.toggle('act', x.dataset.s === src));
+  $('#mus-phone').style.display = src === 'lamp' ? 'none' : '';
+  $('#mus-lamp').style.display = src === 'lamp' ? '' : 'none';
+}
+$$('#musSeg button').forEach(b => b.onclick = () => setMusSrc(b.dataset.s));
 $('#lampMic').onclick = () => {
   S.micLamp = !S.micLamp; save(); if (S.micLamp) { stopAll(); if (!power) setPower(true); lampMicOn(S.micStyle); } else send(V().mic(false)); renderLampMic(); setLabel(S.micLamp ? 'Lamp luistert zelf mee' : '');
 };
@@ -993,7 +1091,7 @@ $('#btnPower').onclick = () => setPower(!power);
 $('#modal').onclick = e => { if (e.target.id === 'modal') $('#modal').classList.remove('show'); };
 
 // ---------- start ----------
-drawWheel(); markerFromColor(S.color); renderSwatches(); renderFx(); renderMusic(); fillVariantSelect(); drawPreview(); renderSpotify(); renderLampMic();
+drawWheel(); markerFromColor(S.color); renderSwatches(); renderFx(); renderMusic(); fillVariantSelect(); drawPreview(); renderSpotify(); renderLampMic(); setMusSrc(S.musSrc || 'phone');
 $('#btnPower').classList.add('on');
 if (DEMO) demoConnect();
 else if (NATIVE) { document.querySelectorAll('.webonly').forEach(e => e.remove()); nativeAutoConnect(); }
