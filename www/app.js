@@ -1114,7 +1114,7 @@ async function songBeats(T) { // exacte beats + maten van het hele nummer (Brizm
     } catch (e) { log('beats', e.message); }
   }
   if (!g || SP.track !== T) return;
-  T.beats = g.b;
+  T.beats = g.b; T.bzGrid = true;
   const ds = new Set(), bi = (t) => { let lo = 0, hi = g.b.length - 1; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (g.b[m] <= t + 0.02) lo = m; else hi = m - 1; } return lo; };
   g.d.forEach(t => ds.add(bi(t)));
   T.downs = ds.size ? ds : null; T.beatIdx = bi;
@@ -1145,6 +1145,9 @@ function songMix(T) { // alle bronnen samen: wat het nauwkeurigst is gaat voor, 
   if (!T.beats && pr?.bpm && T.bpm) { const per = 60 / T.bpm; T.phase = ((pr.ph || 0) % per + per) % per; } // beatplaats die de microfoon leerde
   const pm = pr ? profMap(pr) : null;
   T.map = mergeMaps(pm, T.lyrMap);
+  if (!T.bzGrid && pr?.fit && T.dur) { // geleerd exact raster
+    T.beats = fitBeats(pr.fit, T.dur / 1000); T.beatIdx = mkBeatIdx(T.beats); T.downs = guessDowns(T.beats, T.map); T.bpm = normBpm(pr.fit.bpm); T.phase = 0;
+  }
   T.learned = !!pr;
   T.energy = pr ? profEnergy(pr) : null;
   T.src = [T.beats ? 'Beats' : T.bpm ? 'Tempo' : '', pr ? 'Geleerd' : '', T.lyrMap ? 'Tekst' : ''].filter(Boolean);
@@ -1193,11 +1196,12 @@ const profKey = id => 'licht_prof_' + id;
 function loadProf(id) { try { return JSON.parse(localStorage.getItem(profKey(id)) || 'null'); } catch { return null; } }
 function learnTick(ev, A) {
   const T = SP.track; if (!T || !T.playing || !T.dur) return;
-  if (LEARN.id !== T.id) { learnSave(); Object.assign(LEARN, { id: T.id, n: Math.ceil(T.dur / 500), e: [], b: [], d: [], bp: [], ph: [], lastPh: 0 }); }
+  if (LEARN.id !== T.id) { learnSave(); Object.assign(LEARN, { id: T.id, n: Math.ceil(T.dur / 500), e: [], b: [], d: [], bp: [], ph: [], lastPh: 0, k: [] }); }
   if ((A.shortE || 0) < 0.003) return; // niets te horen (bv. AirPods): niets leren
   const pos = spPos(), i = Math.floor(pos * 2); if (i < 0 || i >= LEARN.n) return;
   LEARN.e[i] = Math.max(LEARN.e[i] || 0, A.shortE); LEARN.b[i] = Math.max(LEARN.b[i] || 0, A.lowS || 0);
   if (ev.drop) LEARN.d.push(+pos.toFixed(1));
+  if (ev.low && (ev.lowStrength || 0) > 1) LEARN.k.push(Math.round((pos - 0.035) * 1000)); // elke echte kick, in ms in het nummer
   if (A.bpm && A.conf > 0.35 && A.anchor && M.ctx && pos - LEARN.lastPh > 2) { // tempo + waar de beat valt in het nummer
     LEARN.lastPh = pos; const per = A.period, at = pos - (M.ctx.currentTime - A.anchor);
     LEARN.bp.push(A.bpm); LEARN.ph.push(((at % per) + per) % per / per);
@@ -1221,9 +1225,67 @@ function learnSave() {
     const bpm = [...L.bp].sort((x, y) => x - y)[L.bp.length >> 1], ang = L.ph.reduce((a, f) => [a[0] + Math.cos(f * 2 * Math.PI), a[1] + Math.sin(f * 2 * Math.PI)], [0, 0]);
     prof.bpm = +bpm.toFixed(2); prof.ph = +(((Math.atan2(ang[1], ang[0]) / (2 * Math.PI) + 1) % 1) * 60 / bpm).toFixed(3);
   }
+  let ks = L.k.slice(); // kicks samenvoegen met eerdere keren
+  if (old?.k) for (const x of old.k.split(',').map(Number)) if (!ks.some(y => Math.abs(y - x) < 40)) ks.push(x);
+  ks.sort((a, b) => a - b); if (ks.length > 4000) ks = ks.filter((_, i) => i % Math.ceil(ks.length / 4000) === 0);
+  prof.k = ks.join(',');
+  const guess = SP.track?.id === id ? (SP.track.bzBpm || SP.track.dzBpm || 0) : 0;
+  const fit = fitGrid(ks.map(x => x / 1000), guess || prof.bpm || old?.bpm || 0, L.n / 2);
+  if (fit) prof.fit = fit; else if (old?.fit) prof.fit = old.fit;
   try { localStorage.setItem(profKey(id), JSON.stringify(prof)); } catch {}
-  log('geleerd', id, Math.round(cov * 100) + '%');
+  log('geleerd', id, Math.round(cov * 100) + '%', fit ? `${fit.bpm} BPM, raster ${Math.round(fit.r * 100)}%` : 'geen raster');
   if (SP.track?.id === id) { SP.track.prof = prof; songMix(SP.track); }
+}
+function fitGrid(k, guess, dur) { // exact tempo + plek van de beat uit alle gehoorde kicks
+  if (k.length < 40) return null;
+  const tryB = [], g = normBpm(guess);
+  if (g) for (let b = g * 0.97; b <= g * 1.03; b += 0.005) tryB.push(b);
+  else for (let b = 80; b <= 180; b += 0.02) tryB.push(b);
+  let best = null;
+  for (const b of tryB) {
+    const per = 60 / b; let c = 0, sn = 0;
+    for (const t of k) { const a = 2 * Math.PI * t / per; c += Math.cos(a); sn += Math.sin(a); }
+    const r = Math.hypot(c, sn) / k.length;
+    if (!best || r > best.r) best = { b, r, a: Math.atan2(sn, c) };
+  }
+  if (!g && best) { // fijn zoeken rond de beste
+    const b0 = best.b; for (let b = b0 - 0.03; b <= b0 + 0.03; b += 0.002) { const per = 60 / b; let c = 0, sn = 0; for (const t of k) { const a = 2 * Math.PI * t / per; c += Math.cos(a); sn += Math.sin(a); } const r = Math.hypot(c, sn) / k.length; if (r > best.r) best = { b, r, a: Math.atan2(sn, c) }; }
+  }
+  if (!best || best.r < 0.3) return null;
+  const per = 60 / best.b, ph = ((best.a / (2 * Math.PI) * per) % per + per) % per;
+  // per 8 beats kleine bijsturing (nummers die iets versnellen/vertragen)
+  const nb = Math.ceil((dur - ph) / per) + 1, blocks = Math.ceil(nb / 8), off = [];
+  let j = 0;
+  for (let bl = 0; bl < blocks; bl++) {
+    const res = [];
+    for (let i = bl * 8; i < bl * 8 + 8; i++) {
+      const gt = ph + i * per;
+      while (j < k.length - 1 && k[j] < gt - per / 2) j++;
+      for (let q = Math.max(0, j - 2); q < Math.min(k.length, j + 3); q++) { const d = k[q] - gt; if (Math.abs(d) < per * 0.2) res.push(d); }
+    }
+    res.sort((a, b) => a - b);
+    off.push(res.length >= 3 ? Math.round(res[res.length >> 1] * 1000) : null);
+  }
+  for (let i = 0; i < off.length; i++) if (off[i] === null) off[i] = off[i - 1] ?? off.find(x => x !== null) ?? 0;
+  const sm = off.map((_, i) => { const w = off.slice(Math.max(0, i - 1), i + 2).sort((a, b) => a - b); return w[w.length >> 1]; });
+  return { bpm: +best.b.toFixed(3), ph: +ph.toFixed(4), r: +best.r.toFixed(2), off: sm.map(x => Math.max(-80, Math.min(80, x))).join(',') };
+}
+function fitBeats(fit, dur) { // geleerd raster -> lijst met beat-tijden
+  const per = 60 / fit.bpm, off = fit.off.split(',').map(Number), b = [];
+  for (let i = 0; fit.ph + i * per < dur + per; i++) {
+    const x = i / 8 - 0.5, i0 = Math.max(0, Math.min(off.length - 1, Math.floor(x))), i1 = Math.min(off.length - 1, i0 + 1), f = Math.max(0, Math.min(1, x - i0));
+    b.push(+(fit.ph + i * per + (off[i0] * (1 - f) + off[i1] * f) / 1000).toFixed(3));
+  }
+  return b;
+}
+const mkBeatIdx = b => t => { let lo = 0, hi = b.length - 1; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (b[m] <= t + 0.02) lo = m; else hi = m - 1; } return lo; };
+function guessDowns(beats, map) { // eerste tel: waar de delen van het nummer beginnen
+  if (!map || map.length < 3) return null;
+  const idx = mkBeatIdx(beats), votes = [0, 0, 0, 0];
+  for (const x of map) if (x.t > 1) { const i = idx(x.t); const n = Math.abs(beats[i + 1] - x.t) < Math.abs(beats[i] - x.t) ? i + 1 : i; votes[n % 4]++; }
+  const r = votes.indexOf(Math.max(...votes)), ds = new Set();
+  for (let i = r; i < beats.length; i += 4) ds.add(i);
+  return ds;
 }
 function profMap(prof) { // geleerd geluid -> delen van het nummer
   const num = str => { const a = [...str].map(c => c === '.' ? NaN : +c); let last = NaN; for (let i = 0; i < a.length; i++) { if (isNaN(a[i])) a[i] = last; else last = a[i]; } for (let i = a.length - 1; i >= 0; i--) if (isNaN(a[i])) a[i] = a[i + 1] ?? 5; return a; };
