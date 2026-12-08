@@ -34,6 +34,8 @@ jobs:
           /usr/libexec/PlistBuddy -c "Add :NSBluetoothAlwaysUsageDescription string \"Licht gebruikt Bluetooth om je lamp aan te sturen.\"" $PL || true
           /usr/libexec/PlistBuddy -c "Add :NSBluetoothPeripheralUsageDescription string \"Licht gebruikt Bluetooth om je lamp aan te sturen.\"" $PL || true
           /usr/libexec/PlistBuddy -c "Add :NSMicrophoneUsageDescription string \"Licht luistert mee met de muziek zodat de lamp op de beat beweegt.\"" $PL || true
+          /usr/libexec/PlistBuddy -c "Add :UIBackgroundModes array" $PL || true
+          /usr/libexec/PlistBuddy -c "Add :UIBackgroundModes:0 string audio" $PL || true
           /usr/libexec/PlistBuddy -c "Add :CFBundleURLTypes array" $PL || true
           /usr/libexec/PlistBuddy -c "Add :CFBundleURLTypes:0 dict" $PL
           /usr/libexec/PlistBuddy -c "Add :CFBundleURLTypes:0:CFBundleURLName string nl.licht.lamp" $PL
