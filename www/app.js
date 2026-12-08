@@ -886,14 +886,14 @@ function spotifyAnalyzer() { // zelfde info als de microfoon, maar uit Spotify: 
       idx = now < T.beats[0] ? -1 : T.beatIdx(now);
       const nb = T.beats[idx + 1], pb = T.beats[idx];
       if (nb && pb) A.period = nb - pb;
-    } else idx = Math.floor(now / A.period); // beatnummer uit het tempo
+    } else idx = Math.floor((now - (T.phase || 0)) / A.period); // beatnummer uit tempo (+ geleerde beatplaats)
     if (idx !== A.lastIdx) {
       if (A.lastIdx >= 0 && idx > A.lastIdx && idx - A.lastIdx < 4) {
         ev.beat = true; ev.low = true; A.beatN = idx;
         ev.bar = T.downs ? T.downs.has(idx) : idx % 4 === 0;
         const bar = Math.floor(idx / 4);
         if (T.map) { // echte opbouw: drop/refrein begint op de eerstvolgende maat na de start van dat deel
-          const p = T.beats ? T.beats[idx] : idx * A.period, s = secAt(T.map, p);
+          const p = T.beats ? T.beats[idx] : idx * A.period + (T.phase || 0), s = secAt(T.map, p);
           if (ev.bar && s !== A.sec) { if ((s.k === 'drop' || s.k === 'chorus') && A.sec && A.sec.k !== s.k) ev.drop = true; A.sec = s; }
         } else ev.drop = ev.bar && bar > 0 && bar % 32 === 0; // geen tekst gevonden: elke 32 maten
         if (idx % 2 === 1) ev.mid = true;
@@ -903,7 +903,7 @@ function spotifyAnalyzer() { // zelfde info als de microfoon, maar uit Spotify: 
     const bar = Math.floor(idx / 4), k = T.map ? (A.sec || secAt(T.map, spPos())).k : bar < 8 ? 'intro' : '';
     A.part = k;
     ev.quiet = k === 'intro' || k === 'outro' || k === 'break';
-    A.env = { intro: 0.4, break: 0.35, outro: 0.35, verse: 0.6, chorus: 0.85, drop: 1 }[k] ?? 0.75;
+    A.env = T.energy ? 0.25 + 0.75 * (T.energy[Math.floor(spPos() * 2)] ?? 0.6) : { intro: 0.4, break: 0.35, outro: 0.35, verse: 0.6, chorus: 0.85, drop: 1 }[k] ?? 0.75;
     return ev;
   };
   return A;
@@ -927,12 +927,12 @@ async function startSpotifyShow() {
   M.timer = setInterval(() => {
     if (!M.on) return;
     const t = (performance.now() - t0) / 1000, dt = Math.max(0.001, t - last); last = t;
-    if (M.LA && M.ctx) learnTick(M.LA.frame(M.ctx.currentTime), M.LA);
-    const ev = M.A.frame(t), c = lightFrame(ev, t, dt, M.A) || LOOK.lastC || [0, 0, 0], fx = !!LOOK.fx; if (!fx) LOOK.lastC = c;
-    const A = M.A, T = SP.track;
+    let le = null; if (M.LA && M.ctx) { le = M.LA.frame(M.ctx.currentTime); learnTick(le, M.LA); }
+    const ev = M.A.frame(t), A = M.A, T = SP.track;
+    const c = lightFrame(ev, t, dt, A) || LOOK.lastC || [0, 0, 0], fx = !!LOOK.fx; if (!fx) LOOK.lastC = c;
     $('#meter').style.width = Math.round(A.env * 100) + '%';
     const bt = $('#beat'); bt.style.background = `rgb(${c.map(Math.round)})`; bt.style.transform = `scale(${1 + LOOK.pulse * 0.3})`;
-    $('#mInfo').textContent = !T ? 'Speel iets af op Spotify' : !T.playing ? 'Gepauzeerd' : A.bpm ? Math.round(A.bpm) + ' BPM' + (T.beats ? ' · beats' : '') + (A.part ? ' · ' + PART_NL[A.part] : '') + (LEARN.id && M.LA ? ' · leert' : '') : 'Tempo zoeken…';
+    $('#mInfo').textContent = !T ? 'Speel iets af op Spotify' : !T.playing ? 'Gepauzeerd' : A.bpm ? Math.round(A.bpm) + ' BPM' + (A.part ? ' · ' + PART_NL[A.part] : '') + (le && M.LA.shortE > 0.003 && T?.playing ? ' · leert' : '') : 'Tempo zoeken…';
     const now = performance.now();
     if (!fx && (ev.beat || ev.drop || now - M.sendT > 45)) { M.sendT = now; outColor(c); }
   }, 12);
@@ -1012,23 +1012,74 @@ async function songBeats(T) { // exacte beats + maten van het hele nummer (Brizm
   const ds = new Set(), bi = (t) => { let lo = 0, hi = g.b.length - 1; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (g.b[m] <= t + 0.02) lo = m; else hi = m - 1; } return lo; };
   g.d.forEach(t => ds.add(bi(t)));
   T.downs = ds.size ? ds : null; T.beatIdx = bi;
-  if (g.tempo) { let t = g.tempo; while (t < 80) t *= 2; while (t > 180) t /= 2; T.bpm = t; }
+  T.bzBpm = normBpm(g.tempo || 0); songMix(T);
   log('beats', T.name, g.b.length, 'beats', ds.size, 'maten');
+}
+const normBpm = b => { if (!b) return 0; while (b < 80) b *= 2; while (b > 180) b /= 2; return b; };
+async function previewTempo(url) { // tempo meten uit het Deezer-fragment
+  try {
+    const sr = 22050, au = await new OfflineAudioContext(1, 1, sr).decodeAudioData(await (await fetch(url)).arrayBuffer());
+    const c = new OfflineAudioContext(1, Math.floor(au.duration * sr), sr), src = c.createBufferSource(), f = c.createBiquadFilter();
+    src.buffer = au; f.type = 'lowpass'; f.frequency.value = 150; src.connect(f); f.connect(c.destination); src.start();
+    const x = (await c.startRendering()).getChannelData(0), hop = 512, n = Math.floor(x.length / hop), lo = new Float32Array(n);
+    for (let i = 0; i < n; i++) { let q = 0; for (let j = i * hop; j < (i + 1) * hop; j++) q += x[j] * x[j]; lo[i] = Math.sqrt(q / hop); }
+    const on = new Float32Array(n); let m = 0; for (let i = 1; i < n; i++) { on[i] = Math.max(0, lo[i] - lo[i - 1]); m += on[i]; } m /= n; for (let i = 0; i < n; i++) on[i] -= m;
+    const fr = sr / hop, ac = []; let best = 0, bl = 0;
+    for (let lag = 13; lag <= 44; lag++) { let q = 0; for (let i = lag; i < n; i++) q += on[i] * on[i - lag]; const bpm = fr * 60 / lag; ac[lag] = q * Math.exp(-0.5 * (Math.log2(bpm / 120) / 0.9) ** 2); if (ac[lag] > best) { best = ac[lag]; bl = lag; } }
+    if (!bl) return 0;
+    const y0 = ac[bl - 1] ?? best, y2 = ac[bl + 1] ?? best, d = (y0 - y2) / (2 * (y0 - 2 * best + y2) || 1);
+    return fr * 60 / (bl + Math.max(-0.5, Math.min(0.5, d)));
+  } catch (e) { log('fragment', e.message); return 0; }
+}
+function songMix(T) { // alle bronnen samen: wat het nauwkeurigst is gaat voor, de rest vult aan
+  if (!T || SP.track !== T) return;
+  const pr = T.prof;
+  T.bpm = T.bzBpm || T.dzBpm || (pr?.bpm ? normBpm(pr.bpm) : 0) || T.pvBpm || 0;
+  T.phase = 0;
+  if (!T.beats && pr?.bpm && T.bpm) { const per = 60 / T.bpm; T.phase = ((pr.ph || 0) % per + per) % per; } // beatplaats die de microfoon leerde
+  const pm = pr ? profMap(pr) : null;
+  T.map = mergeMaps(pm, T.lyrMap);
+  T.learned = !!pr;
+  T.energy = pr ? profEnergy(pr) : null;
+  T.src = [T.beats ? 'Beats' : T.bpm ? 'Tempo' : '', pr ? 'Geleerd' : '', T.lyrMap ? 'Tekst' : ''].filter(Boolean);
+  renderSpotify();
+}
+function mergeMaps(pm, lm) {
+  if (!pm || !lm) return pm || lm || null;
+  const out = pm.map(x => ({ ...x })), end = i => out[i + 1]?.t ?? 1e9;
+  out.forEach((x, i) => { // tekst zegt of een stuk refrein of couplet is
+    if (x.k !== 'verse' && x.k !== 'chorus') return;
+    const lk = secAt(lm, (x.t + Math.min(end(i), x.t + 30)) / 2).k;
+    if (lk === 'chorus') x.k = 'chorus'; else if (lk === 'verse' && x.k === 'chorus') x.k = 'verse';
+  });
+  for (const l of lm) { // refreinen die in het geluid niet opvielen
+    if (l.k !== 'chorus' && l.k !== 'drop') continue;
+    const i = out.findIndex((x, j) => x.t <= l.t && l.t < end(j)), x = out[i];
+    if (x && x.k === 'verse' && l.t - x.t > 8 && end(i) - l.t > 8) out.splice(i + 1, 0, { t: l.t, k: l.k === 'drop' ? 'drop' : 'chorus' }, { t: Math.min(end(i), l.t + 20), k: 'verse' });
+  }
+  return out.filter((x, i) => !i || x.k !== out[i - 1].k);
+}
+function profEnergy(prof) {
+  const a = [...prof.e].map(c => c === '.' ? NaN : +c / 9); let last = 0.6;
+  for (let i = 0; i < a.length; i++) { if (isNaN(a[i])) a[i] = last; else last = a[i]; }
+  return a.map((_, i) => { let q = 0, n = 0; for (let j = Math.max(0, i - 2); j <= Math.min(a.length - 1, i + 2); j++) { q += a[j]; n++; } return q / n; });
 }
 async function songTempo(T, it) { // tempo van het nummer opzoeken (Deezer kent de BPM van de meeste nummers)
   let bpm = 0;
   const isrc = it.external_ids?.isrc;
-  if (isrc) { const d = await jsonp('https://api.deezer.com/2.0/track/isrc:' + encodeURIComponent(isrc)); bpm = d?.bpm || 0; }
+  let pv = '';
+  if (isrc) { const d = await jsonp('https://api.deezer.com/2.0/track/isrc:' + encodeURIComponent(isrc)); bpm = d?.bpm || 0; pv = d?.preview || ''; }
   if (!bpm) {
     const q = `artist:"${(it.artists?.[0]?.name || '').replace(/"/g, '')}" track:"${it.name.replace(/"/g, '')}"`;
     for (const qq of [q, (it.artists?.[0]?.name || '') + ' ' + it.name]) {
       const r = await jsonp('https://api.deezer.com/search?q=' + encodeURIComponent(qq) + '&limit=6');
-      for (const hit of (r?.data || []).slice(0, 6)) { const d = await jsonp('https://api.deezer.com/track/' + hit.id); if (d?.bpm) { bpm = d.bpm; break; } }
+      for (const hit of (r?.data || []).slice(0, 6)) { pv = pv || hit.preview || ''; const d = await jsonp('https://api.deezer.com/track/' + hit.id); if (d?.bpm) { bpm = d.bpm; break; } }
       if (bpm) break;
     }
   }
-  if (bpm) { while (bpm < 80) bpm *= 2; while (bpm > 180) bpm /= 2; }
-  if (!T.beats) T.bpm = bpm; log('tempo', it.name, bpm || 'onbekend');
+  T.dzBpm = normBpm(bpm); log('tempo', it.name, bpm || 'onbekend');
+  if (!T.dzBpm && pv) T.pvBpm = normBpm(await previewTempo(pv)); // zelf meten uit het fragment
+  songMix(T);
 }
 // ---------- leren: het hele nummer een keer echt meeluisteren via de microfoon ----------
 const LEARN = { id: null };
@@ -1036,11 +1087,15 @@ const profKey = id => 'licht_prof_' + id;
 function loadProf(id) { try { return JSON.parse(localStorage.getItem(profKey(id)) || 'null'); } catch { return null; } }
 function learnTick(ev, A) {
   const T = SP.track; if (!T || !T.playing || !T.dur) return;
-  if (LEARN.id !== T.id) { learnSave(); Object.assign(LEARN, { id: T.id, n: Math.ceil(T.dur / 500), e: [], b: [], d: [] }); }
+  if (LEARN.id !== T.id) { learnSave(); Object.assign(LEARN, { id: T.id, n: Math.ceil(T.dur / 500), e: [], b: [], d: [], bp: [], ph: [], lastPh: 0 }); }
   if ((A.shortE || 0) < 0.003) return; // niets te horen (bv. AirPods): niets leren
   const pos = spPos(), i = Math.floor(pos * 2); if (i < 0 || i >= LEARN.n) return;
   LEARN.e[i] = Math.max(LEARN.e[i] || 0, A.shortE); LEARN.b[i] = Math.max(LEARN.b[i] || 0, A.lowS || 0);
   if (ev.drop) LEARN.d.push(+pos.toFixed(1));
+  if (A.bpm && A.conf > 0.35 && A.anchor && M.ctx && pos - LEARN.lastPh > 2) { // tempo + waar de beat valt in het nummer
+    LEARN.lastPh = pos; const per = A.period, at = pos - (M.ctx.currentTime - A.anchor);
+    LEARN.bp.push(A.bpm); LEARN.ph.push(((at % per) + per) % per / per);
+  }
 }
 function learnSave() {
   const L = LEARN, id = L.id; L.id = null; if (!id || !L.e) return;
@@ -1049,9 +1104,13 @@ function learnSave() {
   if (cov < 0.6 || (old && old.cov >= cov)) return;
   const q = a => { const v = a.filter(Boolean).sort((x, y) => x - y), top = v[Math.floor(v.length * 0.95)] || 1; let o = ''; for (let i = 0; i < L.n; i++) o += a[i] ? Math.min(9, Math.round(a[i] / top * 9)) : '.'; return o; };
   const prof = { cov: +cov.toFixed(2), e: q(L.e), b: q(L.b), d: L.d };
+  if (L.bp.length >= 8) {
+    const bpm = [...L.bp].sort((x, y) => x - y)[L.bp.length >> 1], ang = L.ph.reduce((a, f) => [a[0] + Math.cos(f * 2 * Math.PI), a[1] + Math.sin(f * 2 * Math.PI)], [0, 0]);
+    prof.bpm = +bpm.toFixed(2); prof.ph = +(((Math.atan2(ang[1], ang[0]) / (2 * Math.PI) + 1) % 1) * 60 / bpm).toFixed(3);
+  }
   try { localStorage.setItem(profKey(id), JSON.stringify(prof)); } catch {}
   log('geleerd', id, Math.round(cov * 100) + '%');
-  if (SP.track?.id === id) { SP.track.map = profMap(prof); SP.track.learned = true; renderSpotify(); }
+  if (SP.track?.id === id) { SP.track.prof = prof; songMix(SP.track); }
 }
 function profMap(prof) { // geleerd geluid -> delen van het nummer
   const num = str => { const a = [...str].map(c => c === '.' ? NaN : +c); let last = NaN; for (let i = 0; i < a.length; i++) { if (isNaN(a[i])) a[i] = last; else last = a[i]; } for (let i = a.length - 1; i >= 0; i--) if (isNaN(a[i])) a[i] = a[i + 1] ?? 5; return a; };
@@ -1071,7 +1130,7 @@ function profMap(prof) { // geleerd geluid -> delen van het nummer
   return sec;
 }
 async function songMap(T, it) {
-  const pr = loadProf(T.id); if (pr) { T.map = profMap(pr); T.learned = true; log('opbouw (geleerd)', T.map.map(x => x.k + '@' + Math.round(x.t)).join(' ')); return; } // opbouw van het nummer uit de getimede songtekst (LRCLIB)
+  T.prof = loadProf(T.id); songMix(T); // opbouw van het nummer uit de getimede songtekst (LRCLIB)
   const art = it.artists?.[0]?.name || '', dur = Math.round((it.duration_ms || 0) / 1000);
   let d = null;
   try { const r = await fetch('https://lrclib.net/api/get?' + new URLSearchParams({ artist_name: art, track_name: it.name, duration: dur })); if (r.ok) d = await r.json(); } catch {}
@@ -1080,7 +1139,8 @@ async function songMap(T, it) {
       d = a.filter(x => x.syncedLyrics).sort((x, y) => Math.abs(x.duration - dur) - Math.abs(y.duration - dur))[0] || (a.find(x => x.instrumental) ? { instrumental: true } : null); } catch {}
   }
   if (SP.track !== T) return;
-  T.map = buildMap(d?.syncedLyrics || '', (it.duration_ms || 0) / 1000);
+  T.lyrMap = buildMap(d?.syncedLyrics || '', (it.duration_ms || 0) / 1000);
+  songMix(T);
   log('opbouw', it.name, T.map ? T.map.map(x => x.k + '@' + Math.round(x.t)).join(' ') : 'onbekend');
 }
 function buildMap(lrc, dur) {
@@ -1117,7 +1177,7 @@ async function spPoll() {
   if (SP.track?.id === it.id) { const T = SP.track; T.playing = j.is_playing; T.progress = j.progress_ms; T.at = at; return; }
   const img = (it.album?.images || []).slice(-2)[0]?.url || it.album?.images?.[0]?.url;
   SP.track = { id: it.id, name: it.name, artist: (it.artists || []).map(a => a.name).join(', '), img, playing: j.is_playing, progress: j.progress_ms, at, dur: it.duration_ms, bpm: 0, map: undefined };
-  songTempo(SP.track, it).then(() => songBeats(SP.track)); songMap(SP.track, it);
+  songTempo(SP.track, it); songBeats(SP.track); songMap(SP.track, it);
   SP.palette = img ? await paletteOf(img) : [];
   SP.pi = 0; renderSpotify();
   if (!M.on && S.spAuto && SP.palette.length) outColor(SP.palette[0]);
@@ -1147,7 +1207,7 @@ function renderSpotify() {
   const el = $('#spCard'); if (!el) return;
   if (!SP.tok) { el.innerHTML = `<div class="sprow"><div class="spic">${ICON.music}</div><div style="flex:1;min-width:0"><b>Spotify</b><small style="white-space:normal">Kleuren van de albumhoes</small></div><button class="pill acc" id="spIn">Koppelen</button></div>`; $('#spIn').onclick = spLogin; return; }
   const t = SP.track;
-  el.innerHTML = `<div class="sprow">${t?.img ? `<img src="${esc(t.img)}" class="spimg">` : '<div class="spic">' + ICON.music + '</div>'}<div style="flex:1;min-width:0"><b>${t ? esc(t.name) : 'Spotify'}</b><small>${t ? esc(t.artist) + (t.learned ? ' · geleerd' : '') : 'Niets aan het spelen'}</small></div><button class="pill" id="spOut">Ontkoppel</button></div>
+  el.innerHTML = `<div class="sprow">${t?.img ? `<img src="${esc(t.img)}" class="spimg">` : '<div class="spic">' + ICON.music + '</div>'}<div style="flex:1;min-width:0"><b>${t ? esc(t.name) : 'Spotify'}</b><small>${t ? esc(t.artist) : 'Niets aan het spelen'}</small>${t?.src?.length ? `<small class="srcs">${t.src.map(x => `<span>${x}</span>`).join('')}</small>` : ''}</div><button class="pill" id="spOut">Ontkoppel</button></div>
     ${SP.palette.length ? `<div class="sppal">${SP.palette.map(c => `<button style="background:rgb(${c})" data-c="${c}"></button>`).join('')}</div>` : ''}
     <label class="fd" style="margin-top:10px;display:flex"><input type="checkbox" id="spAuto" ${S.spAuto ? 'checked' : ''}>&nbsp;Kleur wisselt mee met elk liedje</label>
     <label class="fd" style="margin-top:6px;display:flex"><input type="checkbox" id="spLearn" ${S.spLearn !== false ? 'checked' : ''}>&nbsp;Nummers leren via microfoon</label>`;
