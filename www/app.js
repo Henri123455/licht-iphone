@@ -327,10 +327,10 @@ function drawPreview(cols) { // cols: per paneel [r,g,b] of [[r,g,b],[r,g,b]] (v
     const pts = p => p.map(q => q.map(v => v.toFixed(1)).join(',')).join(' ');
     const grads = TRI.map((p, i) => { const xs = p.map(q => q[0]); return `<linearGradient id="pg${i}" gradientUnits="userSpaceOnUse" x1="${Math.min(...xs)}" y1="0" x2="${Math.max(...xs)}" y2="0"><stop offset="0"/><stop offset="1"/></linearGradient>`; }).join('');
     svg.innerHTML = `<defs>${grads}
-      <filter id="gl" x="-60%" y="-60%" width="220%" height="220%"><feGaussianBlur stdDeviation="9"/></filter>
-      <radialGradient id="hot" cx=".5" cy=".55" r=".55"><stop offset="0" stop-color="#fff" stop-opacity=".38"/><stop offset=".6" stop-color="#fff" stop-opacity=".08"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>
+      <filter id="gl" x="-60%" y="-60%" width="220%" height="220%"><feGaussianBlur stdDeviation="5"/></filter>
+      <radialGradient id="hot" cx=".5" cy=".55" r=".55"><stop offset="0" stop-color="#fff" stop-opacity=".2"/><stop offset=".6" stop-color="#fff" stop-opacity=".08"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>
       <linearGradient id="rim" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".22"/></linearGradient></defs>
-      <g id="glow" filter="url(#gl)" opacity=".85">${TRI.map((p, i) => `<polygon points="${pts(p)}" fill="url(#pg${i})" stroke="url(#pg${i})" stroke-width="10" stroke-linejoin="round"/>`).join('')}</g>
+      <g id="glow" filter="url(#gl)" opacity=".4">${TRI.map((p, i) => `<polygon points="${pts(p)}" fill="url(#pg${i})" stroke="url(#pg${i})" stroke-width="3" stroke-linejoin="round"/>`).join('')}</g>
       <g id="tris">${TRI.map((p, i) => `<polygon points="${pts(p)}" fill="url(#pg${i})" stroke="url(#pg${i})" stroke-width="4" stroke-linejoin="round"/>`).join('')}</g>
       <g>${TRI.map(p => `<polygon points="${pts(p)}" fill="url(#hot)" stroke="none"/><polygon points="${pts(p)}" fill="url(#rim)" stroke="none"/>`).join('')}</g>`;
     previewStops = TRI.map((_, i) => [...svg.querySelectorAll(`#pg${i} stop`)]);
@@ -341,7 +341,7 @@ function drawPreview(cols) { // cols: per paneel [r,g,b] of [[r,g,b],[r,g,b]] (v
     const c = cols ? cols[i] : out, two = Array.isArray(c[0]);
     st[0].setAttribute('stop-color', sc(two ? c[0] : c)); st[1].setAttribute('stop-color', sc(two ? c[1] : c));
   });
-  $('#glow').style.opacity = power ? .85 : 0;
+  $('#glow').style.opacity = power ? .4 : 0;
   if (!cols) document.documentElement.style.setProperty('--glow', `rgb(${out})`);
 }
 let previewStops = [];
@@ -870,12 +870,14 @@ async function startMusic() {
     if (!fx && (ev.beat || ev.drop || now - M.sendT > 45)) { M.sendT = now; outColor(c); }
   }, 12);
 }
+const secAt = (m, p) => { let s = m[0]; for (const x of m) if (x.t <= p + 0.05) s = x; return s; };
+const PART_NL = { intro: 'intro', verse: 'couplet', chorus: 'refrein', drop: 'drop', break: 'break', outro: 'outro' };
 function spotifyAnalyzer() { // zelfde info als de microfoon, maar uit Spotify: tempo + plek in het nummer
   const A = { bpm: 0, period: 0.5, conf: 0, env: 0.7, beatN: 0, lastIdx: -1, song: null };
   A.frame = () => {
     const T = SP.track, ev = { beat: false, bar: false, drop: false, quiet: false, low: false, mid: false };
     if (!T || !T.playing) { A.env *= 0.95; ev.quiet = true; return ev; }
-    if (A.song !== T.id) { A.song = T.id; A.lastIdx = -1; }
+    if (A.song !== T.id) { A.song = T.id; A.lastIdx = -1; A.sec = null; }
     if (!T.bpm) { A.bpm = 0; A.conf = 0; A.env = 0.55; ev.quiet = true; return ev; }
     A.bpm = T.bpm; A.period = 60 / T.bpm; A.conf = 1;
     const idx = Math.floor((spPos() + LAT) / A.period); // beatnummer in het liedje (iets vooruit: Bluetooth-vertraging)
@@ -884,14 +886,18 @@ function spotifyAnalyzer() { // zelfde info als de microfoon, maar uit Spotify: 
         ev.beat = true; ev.low = true; A.beatN = idx;
         ev.bar = idx % 4 === 0;
         const bar = Math.floor(idx / 4);
-        ev.drop = ev.bar && bar > 0 && bar % 32 === 0; // nieuw deel van het nummer (elke 32 maten)
+        if (T.map) { // echte opbouw: drop/refrein begint op de eerstvolgende maat na de start van dat deel
+          const p = idx * A.period, s = secAt(T.map, p);
+          if (ev.bar && s !== A.sec) { if ((s.k === 'drop' || s.k === 'chorus') && A.sec && A.sec.k !== s.k) ev.drop = true; A.sec = s; }
+        } else ev.drop = ev.bar && bar > 0 && bar % 32 === 0; // geen tekst gevonden: elke 32 maten
         if (idx % 2 === 1) ev.mid = true;
       }
       A.lastIdx = idx;
     }
-    const bar = Math.floor(idx / 4);
-    ev.quiet = bar < 8; // intro rustig
-    A.env = ev.quiet ? 0.45 : 0.75;
+    const bar = Math.floor(idx / 4), k = T.map ? (A.sec || secAt(T.map, spPos())).k : bar < 8 ? 'intro' : '';
+    A.part = k;
+    ev.quiet = k === 'intro' || k === 'outro' || k === 'break';
+    A.env = { intro: 0.4, break: 0.35, outro: 0.35, verse: 0.6, chorus: 0.85, drop: 1 }[k] ?? 0.75;
     return ev;
   };
   return A;
@@ -910,7 +916,7 @@ async function startSpotifyShow() {
     const A = M.A, T = SP.track;
     $('#meter').style.width = Math.round(A.env * 100) + '%';
     const bt = $('#beat'); bt.style.background = `rgb(${c.map(Math.round)})`; bt.style.transform = `scale(${1 + LOOK.pulse * 0.3})`;
-    $('#mInfo').textContent = !T ? 'Speel iets af op Spotify' : !T.playing ? 'Gepauzeerd' : A.bpm ? Math.round(A.bpm) + ' BPM · Spotify' + (fx ? ' · effect' : '') : 'Tempo zoeken…';
+    $('#mInfo').textContent = !T ? 'Speel iets af op Spotify' : !T.playing ? 'Gepauzeerd' : A.bpm ? Math.round(A.bpm) + ' BPM' + (A.part ? ' · ' + PART_NL[A.part] : '') : 'Tempo zoeken…';
     const now = performance.now();
     if (!fx && (ev.beat || ev.drop || now - M.sendT > 45)) { M.sendT = now; outColor(c); }
   }, 12);
@@ -973,11 +979,52 @@ async function songTempo(T, it) { // tempo van het nummer opzoeken (Deezer kent 
   if (isrc) { const d = await jsonp('https://api.deezer.com/2.0/track/isrc:' + encodeURIComponent(isrc)); bpm = d?.bpm || 0; }
   if (!bpm) {
     const q = `artist:"${(it.artists?.[0]?.name || '').replace(/"/g, '')}" track:"${it.name.replace(/"/g, '')}"`;
-    const r = await jsonp('https://api.deezer.com/search?q=' + encodeURIComponent(q) + '&limit=1');
-    const id = r?.data?.[0]?.id; if (id) { const d = await jsonp('https://api.deezer.com/track/' + id); bpm = d?.bpm || 0; }
+    for (const qq of [q, (it.artists?.[0]?.name || '') + ' ' + it.name]) {
+      const r = await jsonp('https://api.deezer.com/search?q=' + encodeURIComponent(qq) + '&limit=6');
+      for (const hit of (r?.data || []).slice(0, 6)) { const d = await jsonp('https://api.deezer.com/track/' + hit.id); if (d?.bpm) { bpm = d.bpm; break; } }
+      if (bpm) break;
+    }
   }
   if (bpm) { while (bpm < 80) bpm *= 2; while (bpm > 180) bpm /= 2; }
   T.bpm = bpm; log('tempo', it.name, bpm || 'onbekend');
+}
+async function songMap(T, it) { // opbouw van het nummer uit de getimede songtekst (LRCLIB)
+  const art = it.artists?.[0]?.name || '', dur = Math.round((it.duration_ms || 0) / 1000);
+  let d = null;
+  try { const r = await fetch('https://lrclib.net/api/get?' + new URLSearchParams({ artist_name: art, track_name: it.name, duration: dur })); if (r.ok) d = await r.json(); } catch {}
+  if (!d?.syncedLyrics) {
+    try { const r = await fetch('https://lrclib.net/api/search?' + new URLSearchParams({ q: art + ' ' + it.name })); const a = r.ok ? await r.json() : [];
+      d = a.filter(x => x.syncedLyrics).sort((x, y) => Math.abs(x.duration - dur) - Math.abs(y.duration - dur))[0] || (a.find(x => x.instrumental) ? { instrumental: true } : null); } catch {}
+  }
+  if (SP.track !== T) return;
+  T.map = buildMap(d?.syncedLyrics || '', (it.duration_ms || 0) / 1000);
+  log('opbouw', it.name, T.map ? T.map.map(x => x.k + '@' + Math.round(x.t)).join(' ') : 'onbekend');
+}
+function buildMap(lrc, dur) {
+  const L = [];
+  for (const ln of lrc.split('\n')) { const m = ln.match(/^\[(\d+):(\d+(?:\.\d+)?)\]\s*(.*)$/); if (m) L.push({ t: +m[1] * 60 + +m[2], x: m[3].toLowerCase().replace(/[^a-z0-9 ]/g, '').trim() }); }
+  if (L.length < 2 || !dur) return null;
+  const cnt = {}; L.forEach(l => l.x && (cnt[l.x] = (cnt[l.x] || 0) + 1));
+  const sec = [{ t: 0, k: 'intro' }], add = (t, k) => { const last = sec[sec.length - 1]; if (last.k === k) return; if (t - last.t < 4 && last.k !== 'intro') last.k = k; else sec.push({ t, k }); };
+  for (let i = 0; i < L.length; i++) {
+    const l = L[i], nx = L[i + 1]?.t ?? dur;
+    if (!l.x) { add(l.t, nx - l.t > 8 ? 'inst' : 'verse'); continue; }
+    const rep = cnt[l.x] >= 2;
+    add(l.t, rep ? 'chorus' : 'verse');
+    const end = l.t + Math.min(5, nx - l.t);
+    if (nx - end > 8) add(end, 'inst'); // lang stuk zonder zang
+  }
+  // instrumentaal na refrein/zang midden in het nummer = drop; aan het eind = outro
+  const lastVocal = Math.max(...L.filter(l => l.x).map(l => l.t));
+  sec.forEach((x, i) => {
+    if (x.k !== 'inst') return;
+    const prev = sec[i - 1]?.k, len = (sec[i + 1]?.t ?? dur) - x.t;
+    x.k = x.t > lastVocal ? (len > 20 ? 'drop' : 'outro') : (prev === 'chorus' || len >= 14 ? 'drop' : 'break');
+  });
+  if (sec[1] && sec[1].t > 45) sec.splice(1, 0, { t: 30, k: 'verse' }); // lange intro: na 30 s bouwt hij op
+  while (sec.length > 1 && dur - sec[sec.length - 1].t < 6) sec.pop();
+  if (sec[sec.length - 1].k !== 'outro' && dur - sec[sec.length - 1].t > 25) sec.push({ t: dur - 12, k: 'outro' });
+  return sec;
 }
 async function spPoll() {
   const j = await spApi('/me/player/currently-playing');
@@ -986,8 +1033,8 @@ async function spPoll() {
   const at = performance.now() - 150; // ongeveer de tijd van het antwoord
   if (SP.track?.id === it.id) { const T = SP.track; T.playing = j.is_playing; T.progress = j.progress_ms; T.at = at; return; }
   const img = (it.album?.images || []).slice(-2)[0]?.url || it.album?.images?.[0]?.url;
-  SP.track = { id: it.id, name: it.name, artist: (it.artists || []).map(a => a.name).join(', '), img, playing: j.is_playing, progress: j.progress_ms, at, dur: it.duration_ms, bpm: 0 };
-  songTempo(SP.track, it);
+  SP.track = { id: it.id, name: it.name, artist: (it.artists || []).map(a => a.name).join(', '), img, playing: j.is_playing, progress: j.progress_ms, at, dur: it.duration_ms, bpm: 0, map: undefined };
+  songTempo(SP.track, it); songMap(SP.track, it);
   SP.palette = img ? await paletteOf(img) : [];
   SP.pi = 0; renderSpotify();
   if (!M.on && S.spAuto && SP.palette.length) outColor(SP.palette[0]);
