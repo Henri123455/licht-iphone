@@ -83,6 +83,9 @@ nav button.act{color:var(--acc)}nav button.act i{filter:none}
 .toast{position:fixed;left:50%;bottom:calc(92px + env(safe-area-inset-bottom));transform:translateX(-50%);background:#000d;padding:10px 16px;border-radius:12px;font-size:14px;z-index:30;opacity:0;transition:.25s;pointer-events:none;max-width:90vw;text-align:center}
 .toast.show{opacity:1}
 a{color:var(--acc)}
+details.card summary{cursor:pointer;font-weight:600;list-style:none;display:flex;justify-content:space-between}
+details.card summary::after{content:'›';color:var(--dim);transition:.2s}details[open].card summary::after{transform:rotate(90deg)}
+details.card summary::-webkit-details-marker{display:none}
 code{background:var(--card2);padding:1px 5px;border-radius:5px;font-size:12px;word-break:break-all}
 .chips{display:flex;gap:7px;overflow-x:auto;padding:2px 0 12px;scrollbar-width:none}.chips::-webkit-scrollbar{display:none}
 .chips button{flex:none;background:var(--card2);padding:8px 13px;border-radius:999px;font-weight:600;font-size:13px;color:var(--dim)}
@@ -122,37 +125,40 @@ code{background:var(--card2);padding:1px 5px;border-radius:5px;font-size:12px;wo
     <div class="card"><div class="wheelbox"><canvas id="wheel" width="600" height="600"></canvas></div></div>
     <div class="card">
       <div class="row"><label>Helderheid</label><input type="range" id="bright" min="1" max="100"><span class="val" id="brightV"></span></div>
-      <div class="row"><label>Wit warm/koud</label><input type="range" id="cct" min="0" max="100" value="50"><span class="val" id="cctV"></span></div>
+      <div class="row"><label>Wit</label><input type="range" id="cct" min="0" max="100" value="50"><span class="val" id="cctV"></span></div>
     </div>
-    <div class="card"><h3>Kleuren</h3><div class="sw" id="swatches"></div><p class="hint">Tik op + om de huidige kleur te bewaren. Houd een eigen kleur ingedrukt om hem te wissen.</p></div>
+    <div class="card"><div class="sw" id="swatches"></div></div>
   </section>
 
   <!-- EFFECTEN -->
   <section class="view" id="v-effect">
-    <div class="seg" id="effSeg"><button data-s="lamp" class="act">Lamp</button><button data-s="app">Telefoon</button><button data-s="modes">Mijn modi</button></div>
+    <div class="seg" id="effSeg"><button data-s="lamp" class="act">Lamp</button><button data-s="app">Telefoon</button><button data-s="modes">Eigen</button></div>
     <div class="card"><div class="row"><label>Snelheid</label><input type="range" id="speed" min="1" max="100"><span class="val" id="speedV"></span></div></div>
-    <div id="eff-lamp"><div class="chips" id="fxCats"></div><div class="grid" id="lampEffects"></div><p class="hint">Alle effecten uit Magic-Lantern, gemaakt door de lamp zelf. Ze lopen ook door als je telefoon dicht gaat.</p></div>
-    <div id="eff-app" style="display:none"><div class="grid" id="appEffects"></div><p class="hint">Deze effecten maakt je telefoon. Laat de app open staan, anders stopt het effect.</p></div>
-    <div id="eff-modes" style="display:none"><div id="modeList"></div><button class="big" id="btnNewMode">+ Nieuwe modus maken</button></div>
+    <div id="eff-lamp"><div class="chips" id="fxCats"></div><div class="grid" id="lampEffects"></div></div>
+    <div id="eff-app" style="display:none"><div class="grid" id="appEffects"></div></div>
+    <div id="eff-modes" style="display:none"><div id="modeList"></div><button class="big" id="btnNewMode">+ Nieuwe modus</button></div>
   </section>
 
   <!-- MUZIEK -->
   <section class="view" id="v-muziek">
     <div class="card" id="spCard"></div>
-    <div class="card" style="text-align:center">
-      <div class="beat" id="beat"></div>
-      <div class="meter"><div id="meter"></div></div>
-      <button class="big" id="btnMic">🎤 Start muziekmodus</button>
-      <p class="hint">Je telefoon luistert mee met de muziek en de lamp volgt de beat. Zet de muziek op een speaker en leg je telefoon in de buurt.</p>
+    <div class="seg" id="musSeg"><button data-s="phone" class="act">📱 Telefoon-mic</button><button data-s="lamp">💡 Lamp-mic</button></div>
+    <div id="mus-phone">
+      <div class="card" style="text-align:center">
+        <div class="beat" id="beat"></div>
+        <div class="meter"><div id="meter"></div></div>
+        <div id="mInfo" class="hint" style="margin:-4px 0 10px;min-height:18px;font-weight:600"></div>
+        <button class="big" id="btnMic">▶ Start</button>
+      </div>
+      <div class="grid" id="musicModes"></div>
     </div>
-    <div class="grid" id="musicModes"></div>
-    <div class="card" style="margin-top:12px">
-      <div class="row"><label>Gevoeligheid</label><input type="range" id="sens" min="1" max="100"><span class="val" id="sensV"></span></div>
-    </div>
-    <div class="card" id="lampMicCard"><h3>Microfoon in de lamp</h3>
-      <button class="big sec" id="lampMic">🎙️ Lamp-microfoon aan</button>
-      <div class="row" style="margin-top:8px"><label>Gevoeligheid</label><input type="range" id="micLampSens" min="1" max="100"><span class="val" id="micLampSensV"></span></div>
-      <p class="hint">Heeft je controller zelf een microfoontje, dan luistert de lamp hiermee zelf mee, ook als je telefoon dicht is.</p>
+    <div id="mus-lamp" style="display:none">
+      <div class="card" id="lampMicCard">
+        <button class="big" id="lampMic">▶ Start</button>
+        <div class="row" style="margin-top:8px"><label>Gevoeligheid</label><input type="range" id="micLampSens" min="1" max="100"><span class="val" id="micLampSensV"></span></div>
+      </div>
+      <div class="grid" id="micStyles"></div>
+      <label class="fd card" style="margin-top:12px;display:flex"><input type="checkbox" id="showLampMic">&nbsp;Ook gebruiken in de Slim-show</label>
     </div>
   </section>
 
@@ -160,27 +166,23 @@ code{background:var(--card2);padding:1px 5px;border-radius:5px;font-size:12px;wo
   <section class="view" id="v-meer">
     <div class="card"><h3>Lamp-type</h3>
       <select id="variant"></select>
-      <button class="big sec" id="btnTest" style="margin-top:10px">Opnieuw testen welk type werkt</button>
-      <p class="hint">Er bestaan een paar soorten van deze controller die net andere commando's gebruiken. De app test dat zelf na de eerste keer verbinden.</p>
+      <button class="big sec" id="btnTest" style="margin-top:10px">Opnieuw testen</button>
     </div>
-    <div class="card"><h3>Spotify koppelen (eenmalig)</h3>
-      <ol class="hint" style="margin:0 0 10px;padding-left:18px">
-        <li>Ga naar <a href="https://developer.spotify.com/dashboard" target="_blank">developer.spotify.com/dashboard</a> en log in met je Spotify.</li>
-        <li>Klik <b>Create app</b>. Naam: Licht. Beschrijving: lamp.</li>
-        <li>Bij <b>Redirect URIs</b> zet je precies: <code id="spRedirect"></code> (klik Add). Zet ook <code>https://henri123455.github.io/licht-app/</code> en <code>licht://spotify</code> erbij.</li>
-        <li>Vink <b>Web API</b> aan, accepteer en klik <b>Save</b>.</li>
-        <li>Kopieer de <b>Client ID</b> en plak hem hieronder.</li>
+    <details class="card"><summary>Spotify instellen</summary>
+      <ol class="hint" style="margin:10px 0;padding-left:18px">
+        <li><a href="https://developer.spotify.com/dashboard" target="_blank">developer.spotify.com/dashboard</a> → <b>Create app</b></li>
+        <li>Redirect URIs: <code id="spRedirect"></code>, <code>https://henri123455.github.io/licht-app/</code> en <code>licht://spotify</code></li>
+        <li>Vink <b>Web API</b> aan → <b>Save</b></li>
+        <li>Plak de <b>Client ID</b> hier:</li>
       </ol>
       <input type="text" id="spClient" placeholder="Client ID" autocomplete="off" autocapitalize="off" spellcheck="false">
-    </div>
-    <div class="card"><h3>Hulp</h3>
-      <p class="hint" style="margin-top:0"><span class="webonly"><b>iPhone:</b> Safari kan geen Bluetooth. Open deze pagina in de gratis app <a href="https://apps.apple.com/app/bluefy-web-ble-browser/id1492822055" target="_blank">Bluefy</a>.<br><b>Android:</b> gewoon in Chrome.<br></span><b>Lukt verbinden niet?</b> Sluit Magic-Lantern helemaal af (veeg hem weg). De lamp kan maar met één app tegelijk verbonden zijn.</p>
-    </div>
-    <div class="card"><h3>Technisch</h3>
-      <div id="techInfo" class="hint" style="margin-top:0">–</div>
+    </details>
+    <div class="card"><p class="hint" style="margin:0"><span class="webonly"><b>iPhone:</b> open deze pagina in <a href="https://apps.apple.com/app/bluefy-web-ble-browser/id1492822055" target="_blank">Bluefy</a>. <b>Android:</b> Chrome.<br></span>Verbinden lukt niet? Sluit Magic-Lantern helemaal af.</p></div>
+    <details class="card"><summary>Technisch</summary>
+      <div id="techInfo" class="hint">–</div>
       <button class="big sec" id="btnLog" style="margin-top:10px">Logboek tonen</button>
       <div id="log"></div>
-    </div>
+    </details>
   </section>
 </main>
 

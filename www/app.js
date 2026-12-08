@@ -7,7 +7,7 @@ const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const DEMO = new URLSearchParams(location.search).has('demo');
 
 // ---------- opslag ----------
-const DEF = { variant: '', color: [53, 224, 200], bright: 100, cct: 50, speed: 60, sens: 55, favs: [], lampNames: {}, music: 'kleur', lastName: '', lastId: '', spClient: '', spAuto: true, modes: [], fxCat: 'Basic', micLamp: false, micLampSens: 60 };
+const DEF = { variant: '', color: [53, 224, 200], bright: 100, cct: 50, speed: 60, sens: 55, favs: [], lampNames: {}, music: 'kleur', lastName: '', lastId: '', spClient: '', spAuto: true, modes: [], fxCat: 'Basic', micLamp: false, micLampSens: 60, micStyle: 0, showLampMic: false };
 const S = Object.assign({}, DEF, JSON.parse(localStorage.getItem('licht') || '{}'));
 const save = () => localStorage.setItem('licht', JSON.stringify(S));
 
@@ -20,14 +20,16 @@ const VARIANTS = {
     color: (r, g, b) => [0x7e, 0, 5, 3, r, g, b, 0, E], bright: v => [0x7e, 4, 1, v, 0xff, 0, 0xff, 0, E],
     effect: n => [0x7e, 5, 3, n, 6, 0xff, 0xff, 0, E], scene: n => [0x7e, 5, 0x31, n, 7, 0xff, 0xff, 1, E],
     speed: v => [0x7e, 4, 2, v, 0xff, 0xff, 0xff, 0, E], cct: (w, c) => [0x7e, 6, 5, 2, w, c, 0xff, 8, E],
-    mic: on => [0x7e, 4, 7, on ? 1 : 0, 0xff, 0xff, 0xff, 0, E], micSens: v => [0x7e, 4, 6, v, 0xff, 0xff, 0xff, 0, E] },
+    mic: on => [0x7e, 4, 7, on ? 1 : 0, 0xff, 0xff, 0xff, 0, E], micSens: v => [0x7e, 4, 6, v, 0xff, 0xff, 0xff, 0, E],
+    micStyle: n => [0x7e, 5, 3, 0x80 | n, 4, 0xff, 0xff, 0, E] },
   melk2: { label: 'MELK (variant 2)', melk: true,
     init: () => { const d = new Date(); return [[0x7e, 7, 0x83, d.getHours(), d.getMinutes(), d.getSeconds(), d.getDay() || 7, 0xff, E]]; },
     on: () => [0x7e, 4, 4, 1, 0, 1, 0xff, 0, E], off: () => [0x7e, 4, 4, 0, 0, 0, 0xff, 0, E],
     color: (r, g, b) => [0x7e, 7, 5, 3, r, g, b, 0x10, E], bright: v => [0x7e, 4, 1, v, 1, 0xff, 0xff, 0, E],
     effect: n => [0x7e, 5, 3, n, 6, 0xff, 0xff, 0, E], scene: n => [0x7e, 5, 0x31, n, 7, 0xff, 0xff, 1, E],
     speed: v => [0x7e, 4, 2, v, 0xff, 0xff, 0xff, 0, E], cct: (w, c) => [0x7e, 6, 5, 2, w, c, 0xff, 8, E],
-    mic: on => [0x7e, 4, 7, on ? 1 : 0, 0xff, 0xff, 0xff, 0, E], micSens: v => [0x7e, 4, 6, v, 0xff, 0xff, 0xff, 0, E] },
+    mic: on => [0x7e, 4, 7, on ? 1 : 0, 0xff, 0xff, 0xff, 0, E], micSens: v => [0x7e, 4, 6, v, 0xff, 0xff, 0xff, 0, E],
+    micStyle: n => [0x7e, 5, 3, 0x80 | n, 4, 0xff, 0xff, 0, E] },
   bledom: { label: 'ELK-BLEDOM (klassiek)',
     on: () => [0x7e, 0, 4, 0xf0, 0, 1, 0xff, 0, E], off: () => [0x7e, 0, 4, 0, 0, 0, 0xff, 0, E],
     color: (r, g, b) => [0x7e, 0, 5, 3, r, g, b, 0, E], bright: v => [0x7e, 0, 1, v, 0, 0, 0, 0, E],
@@ -311,19 +313,20 @@ const TRI = (() => { // jouw vorm: 12 driehoeken (foto 8 dec)
   return raw.map(t => { const cx = (t[0][0] + t[1][0] + t[2][0]) / 3, cy = (t[0][1] + t[1][1] + t[2][1]) / 3;
     return t.map(([x, y]) => [20 + (cx + (x - cx) * 0.9 + 0.5) * U, 8 + (cy + (y - cy) * 0.9) * U]); });
 })();
-function drawPreview() {
+function drawPreview(cols) {
   const svg = $('#preview');
   if (!svg.firstChild) {
     svg.innerHTML = `<defs><filter id="gl" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="7"/></filter></defs><g id="glow" filter="url(#gl)" opacity=".75"></g><g id="tris"></g>`;
     const mk = () => TRI.map(p => `<polygon points="${p.map(q => q.join(',')).join(' ')}" />`).join('');
     $('#glow').innerHTML = mk(); $('#tris').innerHTML = mk();
   }
-  const k = power ? S.bright / 100 : 0;
-  const c = out.map(v => Math.round(v * (0.15 + 0.85 * k)));
-  const col = power ? `rgb(${c})` : '#1a2234';
-  $$('#tris polygon').forEach(p => { p.setAttribute('fill', col); p.setAttribute('stroke', '#0b1220'); p.setAttribute('stroke-width', '3'); });
-  $$('#glow polygon').forEach(p => p.setAttribute('fill', power ? col : 'transparent'));
-  document.documentElement.style.setProperty('--glow', `rgb(${out})`);
+  if (!cols && simCur) return; // effect-animatie loopt
+  const k = power ? S.bright / 100 : 0, sc = c => `rgb(${c.map(v => Math.round(v * (0.15 + 0.85 * k)))})`;
+  const fill = i => !power ? '#1a2234' : sc(cols ? cols[i] : out);
+  const tris = $$('#tris polygon'), glow = $$('#glow polygon');
+  tris.forEach((p, i) => { p.setAttribute('fill', fill(i)); p.setAttribute('stroke', '#0b1220'); p.setAttribute('stroke-width', '3'); });
+  glow.forEach((p, i) => p.setAttribute('fill', power ? fill(i) : 'transparent'));
+  if (!cols) document.documentElement.style.setProperty('--glow', `rgb(${out})`);
 }
 function setLabel(t) { $('#prevLbl').textContent = t || ''; }
 
@@ -411,7 +414,7 @@ slider('cct', 'cct', v => v < 40 ? 'warm' : v > 60 ? 'koud' : 'neutraal', v => {
   out = mix([255, 170, 90], [200, 225, 255], v / 100).map(Math.round); drawPreview(); setLabel('Wit');
 });
 slider('speed', 'speed', v => v + '%', v => { sendLatest('speed', V().speed(v)); });
-slider('sens', 'sens', v => v + '%', () => {});
+S.sens = 55; // automatisch: drempel past zich aan de muziek aan
 
 // ---------- effecten vanaf telefoon ----------
 const P = t => (Math.sin(t) + 1) / 2;
@@ -442,6 +445,61 @@ function startAppFx(fx) {
 }
 function stopAppFx() { clearTimeout(fxTimer); fxTimer = null; fxActive = null; }
 
+// ---------- lampeffecten nabootsen op de demo-lamp ----------
+const CHAIN = [0, 1, 4, 5, 6, 11, 7, 8, 9, 10, 2, 3]; // volgorde van de panelen (links boven -> rechts boven)
+const CC = { R: [255, 0, 0], G: [0, 255, 0], B: [0, 0, 255], Y: [255, 200, 0], C: [0, 230, 255], P: [170, 0, 255], W: [255, 255, 255], O: [255, 110, 0], K: [0, 0, 0] };
+const WORD = { Red: 'R', Green: 'G', Blue: 'B', Yellow: 'Y', Cyan: 'C', Purple: 'P', White: 'W' };
+const SCENE_PAL = {
+  Sunrise: 'ROY', Sunset: 'ROP', Birthday: 'PYCG', Candlelight: 'OY', Fireworks: 'RGBYPW', Party: 'RGBYCP', Dating: 'RP', 'Starry sky': 'BWB', Romantic: 'RPW',
+  Disco: 'RGBYCP', Rainbow: 'RYGCBP', Movie: 'BP', Christmas: 'RGW', Flowing: 'CBP', Sleeping: 'OK', Ocean: 'BCB', Forest: 'GYG', Reading: 'WY', Working: 'W',
+  Dazzle: 'RGBYCPW', Gentle: 'CP', Wedding: 'WP', Snow: 'WC', Fire: 'ROY', Lightning: 'WB', "Valentine's Day": 'RP', Hallowmas: 'OP', Warning: 'RK' };
+function simColors(name) {
+  if (/7-Color|Auto|Magic|Energy/.test(name)) return 'RGBYCPW';
+  if (/6-Color/.test(name)) return 'RGBYCP';
+  const dot = name.match(/(\w+)-Dot in (\w+)/); if (dot) return (WORD[dot[1]] || 'W') + (WORD[dot[2]] || 'K');
+  const letters = name.match(/\b([RGBYCPW](?:-[RGBYCPW])+)\b/); if (letters) return letters[1].replace(/-/g, '');
+  const w = Object.keys(WORD).find(k => name.includes(k)); return w ? WORD[w] : 'RGBYCPW';
+}
+function simFrame(name, cat, t) {
+  const back = /Back|Close/.test(name) ? -1 : 1, n = 12;
+  const pal = (cat === 'Scenes' ? (SCENE_PAL[name] || 'RGB') : simColors(name)).split('').map(c => CC[c]);
+  const sp = 0.25 + S.speed / 100 * 2.6, x = t * sp; // stappen per seconde-ish
+  const pc = i => pal[((i % pal.length) + pal.length) % pal.length];
+  const out = new Array(n);
+  const set = f => { for (let k = 0; k < n; k++) out[CHAIN[k]] = f(k); };
+  const smooth = u => { const i = Math.floor(u), f = u - i; return mix(pc(i), pc(i + 1), f); };
+  if (cat === 'Scenes') { set(k => smooth(x * 0.5 + k * 0.25 * back).map(v => v * (name === 'Fire' || name === 'Candlelight' ? 0.6 + 0.4 * Math.random() : 1))); return out; }
+  if (/Run/.test(cat) || /Running|Run Back/.test(name)) {
+    const dotM = name.match(/-Dot in/), pos = ((Math.floor(x * 3) * back) % n + n) % n;
+    set(k => k === pos ? (dotM ? pc(0) : pc(Math.floor(x / 4))) : (dotM ? pc(1).map(v => v * 0.5) : [0, 0, 0])); return out;
+  }
+  if (cat === 'Tail') { const head = x * 3 * back; set(k => { const d = ((head - k) % n + n) % n; return pc(Math.floor(x / 4)).map(v => v * Math.max(0, 1 - d / 4)); }); return out; }
+  if (cat === 'Flow') { const p = ((x * 2 * back) % n + n) % n; set(k => { const d = Math.min(Math.abs(k - p), n - Math.abs(k - p)); return d < 2 ? pal[1] || pal[0] : CC.W; }); return out; }
+  if (cat === 'Water' || /Wave|Magic/.test(name)) { set(k => smooth(x + k * 0.35 * back)); return out; }
+  if (cat === 'Curtain' || /Flush/.test(name)) {
+    const step = Math.floor(x * 2), cyc = Math.floor(step / 7), f = step % 7; // 0..6 panelen vanaf het midden of de randen
+    set(k => { const d = Math.abs(k - 5.5) - 0.5; const lit = /Close/.test(name) ? 6 - d <= f : d <= f; return lit ? pc(cyc) : [0, 0, 0]; }); return out;
+  }
+  if (/Race|Marquee/.test(name)) { set(k => (Math.floor(k / 2) + Math.floor(x * 2) * back) % 3 === 0 ? pc(Math.floor(x / 3)) : [0, 0, 0]); return out; }
+  if (/Strobe/.test(name)) { const on = Math.floor(x * 4) % 2 === 0; set(() => on ? pc(Math.floor(x * 2)) : [0, 0, 0]); return out; }
+  if (/Jump/.test(name)) { set(() => pc(Math.floor(x))); return out; }
+  set(() => smooth(x * 0.6)); return out; // Gradual, Trans, Energy, Auto
+}
+let simRaf = 0, simCur = null;
+function simStart(name, cat) { simCur = { name, cat, t0: performance.now() }; if (!simRaf) simLoop(); }
+function simStop() { simCur = null; cancelAnimationFrame(simRaf); simRaf = 0; drawPreview(); }
+function simLoop() {
+  if (!simCur) { simRaf = 0; return; }
+  drawPreview(simFrame(simCur.name, simCur.cat, (performance.now() - simCur.t0) / 1000));
+  simRaf = requestAnimationFrame(simLoop);
+}
+function fxInfo(id, scene) { // naam + groep van een lampeffect
+  if (!V().melk) return { name: (ELK_FX.find(x => x[0] === id) || [0, 'Effect'])[1], cat: 'Basic' };
+  if (scene) return { name: (window.MELK_FX.Scenes.find(x => x[0] === id) || [0, ''])[1], cat: 'Scenes' };
+  for (const [cat, l] of Object.entries(window.MELK_FX)) if (cat !== 'Scenes') { const f = l.find(x => x[0] === id); if (f) return { name: f[1], cat }; }
+  return { name: 'Effect ' + id, cat: 'Basic' };
+}
+
 // ---------- effecten in de lamp ----------
 // ---------- effecten in de lamp ----------
 const CAT_NL = { Basic: 'Basis', Curtain: 'Gordijn', Trans: 'Overgang', Water: 'Water', Flow: 'Stroom', Tail: 'Staart', Run: 'Rennen', RunBack: 'Terug', Scenes: 'Scènes' };
@@ -456,9 +514,10 @@ let lampActive = null;
 function startLampFx(n, name, scene = false) {
   stopAll(); lampActive = (scene ? 's' : 'e') + n; if (!power) setPower(true);
   send(scene && V().scene ? V().scene(n) : V().effect(n)); send(V().speed(S.speed));
+  const fi = fxInfo(n, scene); simStart(fi.name, fi.cat);
   renderFx(); setLabel((name || 'Effect ' + n) + ' (in de lamp)');
 }
-function stopAll() { stopAppFx(); stopMusic(); stopMode(); lampActive = null; renderFx(); setLabel(''); }
+function stopAll() { stopAppFx(); stopMusic(); stopMode(); lampActive = null; if (simCur) simStop(); renderFx(); setLabel(''); }
 
 function renderFx() {
   const ga = $('#appEffects'); ga.innerHTML = '';
@@ -501,8 +560,9 @@ function playMode(m) {
   const step = () => {
     if (modeActive !== m.id) return;
     const s = m.steps[i % m.steps.length], dur = Math.max(0.3, +s.dur || 2) * 1000;
-    if (s.type === 'effect') { send(s.scene && V().scene ? V().scene(s.id) : V().effect(s.id)); send(V().speed(S.speed)); prev = null; modeTimer = setTimeout(next, dur); }
+    if (s.type === 'effect') { send(s.scene && V().scene ? V().scene(s.id) : V().effect(s.id)); send(V().speed(S.speed)); const fi = fxInfo(s.id, s.scene); simStart(fi.name, fi.cat); prev = null; modeTimer = setTimeout(next, dur); }
     else {
+      if (simCur) simStop();
       const to = hex2rgb(s.color);
       if (s.fade && prev) {
         const from = prev, t0 = performance.now();
@@ -524,7 +584,7 @@ const hex2rgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
 const rgb2hex = c => '#' + c.map(v => Math.round(v).toString(16).padStart(2, '0')).join('');
 function renderModes() {
   const el = $('#modeList'); if (!el) return; el.innerHTML = '';
-  if (!S.modes.length) el.innerHTML = '<p class="hint" style="margin:0 0 10px">Nog geen eigen modi. Maak er een: een reeks kleuren (met of zonder overvloeien) en effecten die steeds herhaalt.</p>';
+  if (!S.modes.length) el.innerHTML = '';
   for (const m of S.modes) {
     const row = document.createElement('div'); row.className = 'moderow' + (modeActive === m.id ? ' act' : '');
     const dots = m.steps.slice(0, 8).map(s => `<b style="background:${s.type === 'effect' ? 'conic-gradient(red,yellow,lime,cyan,blue,magenta,red)' : s.color}"></b>`).join('');
@@ -562,15 +622,18 @@ function drawEditor() {
 }
 $('#btnNewMode').onclick = () => editMode(null);
 
-// ---------- muziekmodus ----------
+// ---------- muziekmodus (beat + tempo + drops) ----------
 const MUSIC = [
+  { id: 'slim', i: '🧠', n: 'Slim (beste)' },
   { id: 'kleur', i: '🎨', n: 'Nieuwe kleur per beat' },
   { id: 'puls', i: '💓', n: 'Pulse in jouw kleur' },
   { id: 'regenboog', i: '🌈', n: 'Regenboog op ritme' },
   { id: 'flits', i: '⚡', n: 'Witte flits op beat' },
   { id: 'spotify', i: '🎧', n: 'Spotify-kleuren op beat' },
 ];
-const M = { ctx: null, stream: null, an: null, raf: 0, on: false, hist: [], last: 0, hue: 0, lvl: 0, flash: 0, sendT: 0 };
+if (!MUSIC.some(m => m.id === S.music)) S.music = 'slim';
+const LAT = 0.07; // seconden vertraging Bluetooth + lamp: beats worden zo veel eerder verstuurd
+const M = { on: false, timer: 0, sendT: 0 };
 function renderMusic() {
   const g = $('#musicModes'); g.innerHTML = '';
   for (const m of MUSIC) {
@@ -580,49 +643,210 @@ function renderMusic() {
     g.appendChild(b);
   }
 }
-async function startMusic() {
-  stopAppFx(); lampActive = null; renderFx();
-  try {
-    M.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
-  } catch (e) { toast('Geen toegang tot de microfoon'); log('mic', e.message); return; }
-  M.ctx = new (window.AudioContext || window.webkitAudioContext)();
-  await M.ctx.resume();
-  const src = M.ctx.createMediaStreamSource(M.stream);
-  M.an = M.ctx.createAnalyser(); M.an.fftSize = 1024; M.an.smoothingTimeConstant = 0.3; src.connect(M.an);
-  M.on = true; M.hist = []; if (!power) setPower(true);
-  $('#btnMic').textContent = '⏹ Stop muziekmodus'; setLabel('Muziekmodus');
-  const buf = new Uint8Array(M.an.frequencyBinCount), binHz = M.ctx.sampleRate / M.an.fftSize;
-  const bassEnd = Math.max(2, Math.round(160 / binHz));
-  const loop = now => {
-    if (!M.on) return;
-    M.an.getByteFrequencyData(buf);
-    let bass = 0; for (let i = 1; i <= bassEnd; i++) bass += buf[i]; bass /= bassEnd * 255;
-    let all = 0; for (let i = 1; i < buf.length / 2; i++) all += buf[i]; all /= (buf.length / 2) * 255;
-    M.hist.push(bass); if (M.hist.length > 45) M.hist.shift();
-    const avg = M.hist.reduce((a, b) => a + b, 0) / M.hist.length;
-    const thr = 1.5 - S.sens / 200; // gevoeligheid 1..100 -> drempel 1.5..1.0
-    const beat = bass > avg * thr && bass > 0.12 && now - M.last > 160;
-    if (beat) { M.last = now; M.hue = (M.hue + 0.17 + Math.random() * 0.2) % 1; M.flash = 1; if (S.music === 'spotify') M.spc = spNextColor() || hsv(M.hue, 1, 1); }
-    M.flash *= 0.86; M.lvl = M.lvl * 0.6 + all * 0.4;
-    $('#meter').style.width = Math.min(100, M.lvl * 260) + '%';
-    let c;
-    switch (S.music) {
-      case 'kleur': c = hsv(M.hue, 1, 0.25 + 0.75 * Math.max(M.flash, Math.min(1, M.lvl * 2.5))); break;
-      case 'puls': c = S.color.map(v => v * (0.1 + 0.9 * Math.max(M.flash, M.lvl * 1.5))); break;
-      case 'regenboog': M.hue = (M.hue + 0.002 + M.lvl * 0.02) % 1; c = hsv(M.hue, 1, 0.3 + 0.7 * Math.max(M.flash, M.lvl * 2)); break;
-      case 'flits': c = mix(S.color.map(v => v * 0.35), [255, 255, 255], M.flash); break;
-      case 'spotify': c = (M.spc || SP.palette[0] || S.color).map(v => v * (0.2 + 0.8 * Math.max(M.flash, Math.min(1, M.lvl * 2.5)))); break;
+
+// --- analyse ---
+function makeAnalyzer(ctx, an) {
+  const N = an.frequencyBinCount, hz = ctx.sampleRate / an.fftSize;
+  const fdb = new Float32Array(N), prev = new Float32Array(N), td = new Float32Array(an.fftSize);
+  const range = (a, b) => [Math.max(1, Math.round(a / hz)), Math.min(N - 1, Math.round(b / hz))];
+  const bands = { low: range(40, 140), mid: range(180, 2500), high: range(5000, 12000) };
+  const hist = { low: [], mid: [], high: [] }, lastOn = { low: 0, mid: 0, high: 0 }, prevFlux = { low: 0, mid: 0, high: 0 };
+  const A = { peak: 1e-4, env: 0, shortE: 0, longE: 0, quietSince: 0, wasQuiet: false,
+    // tempo
+    oenv: new Float32Array(800), oT0: 0, oIdx: -1, bpm: 0, period: 0.5, conf: 0, lastTempo: 0, cand: 0,
+    anchor: 0, nextBeat: 0, lastFire: 0, beatN: 0, off: 0 };
+  A.frame = t => {
+    an.getFloatFrequencyData(fdb); an.getFloatTimeDomainData(td);
+    const ev = {};
+    for (const k in bands) {
+      const [a, b] = bands[k]; let f = 0, en = 0;
+      for (let i = a; i <= b; i++) { const m = Math.pow(10, fdb[i] / 20); en += m; const d = m - prev[i]; if (d > 0) f += d; }
+      if (k === 'low') { A.lowS = (A.lowS || en) + (en - (A.lowS || en)) * 0.08; A.lowL = (A.lowL || en) + (en - (A.lowL || en)) * 0.003; }
+      f /= (b - a + 1);
+      const h = hist[k]; h.push(f); if (h.length > 90) h.shift();
+      const mean = h.reduce((s, x) => s + x, 0) / h.length, sd = Math.sqrt(h.reduce((s, x) => s + (x - mean) ** 2, 0) / h.length);
+      const kf = 2.4 - S.sens / 100 * 1.6;
+      const gap = k === 'low' ? 0.18 : k === 'mid' ? 0.12 : 0.08;
+      ev[k] = prevFlux[k] > mean + kf * sd && prevFlux[k] > f && prevFlux[k] > 1e-5 && t - lastOn[k] > gap;
+      if (k === 'low' && ev[k] && en < A.lowL * 0.5) ev[k] = false; // geen echte bas: geen kick
+      if (ev[k]) lastOn[k] = t;
+      if (k === 'low') ev.lowStrength = sd ? (prevFlux[k] - mean) / sd : 0;
+      prevFlux[k] = f;
+      if (k === 'low') pushOnset(t, Math.max(0, f - mean));
     }
-    const bt = $('#beat'); bt.style.background = `rgb(${c.map(Math.round)})`; bt.style.transform = `scale(${1 + M.flash * 0.35})`;
-    if (now - M.sendT > 50 || beat) { M.sendT = now; outColor(c); }
-    M.raf = requestAnimationFrame(loop);
+    for (let i = 0; i < N; i++) prev[i] = Math.pow(10, fdb[i] / 20);
+    let rms = 0; for (let i = 0; i < td.length; i++) rms += td[i] * td[i]; rms = Math.sqrt(rms / td.length);
+    A.peak = Math.max(rms, A.peak * 0.9993, 1e-4);
+    const lv = Math.min(1, rms / A.peak);
+    A.env = lv > A.env ? A.env + (lv - A.env) * 0.6 : A.env * 0.93 + lv * 0.07;
+    A.shortE += (rms - A.shortE) * 0.05; A.longE += (rms - A.longE) * 0.004;
+    ev.level = lv;
+    // rustig / drop
+    const quiet = A.shortE < A.longE * 0.6 || A.lowS < A.lowL * 0.45; // zachter, of de bas valt weg
+    if (quiet) { if (!A.quietSince) A.quietSince = t; if (t - A.quietSince > 2) A.wasQuiet = true; } else A.quietSince = 0;
+    ev.quiet = quiet && t - A.quietSince > 1;
+    ev.drop = false;
+    if (A.wasQuiet && ev.low && !quiet && A.lowS > A.lowL * 0.8) { ev.drop = true; A.wasQuiet = false; }
+    // tempo elke halve seconde opnieuw schatten
+    if (t - A.lastTempo > 0.5) { A.lastTempo = t; estimateTempo(t); }
+    // beat: voorspeld raster als het tempo zeker is, anders direct op de kick
+    ev.beat = false;
+    if (A.conf > 0.35) A.lastGood = t;
+    if (A.bpm && (A.conf > 0.35 || t - (A.lastGood || -99) < 16)) { // tempo bekend: raster loopt door, ook in rustige stukken
+      if (!A.anchor) A.anchor = t;
+      if (ev.low) { // raster bijsturen op echte kicks
+        const k = Math.round((t - A.anchor) / A.period), err = (t - A.anchor) / A.period - k;
+        const kt = t - 0.035; // detectie loopt ~35 ms achter op de echte kick
+        if (Math.abs(err) < 0.22) { A.off = 0; A.anchor = A.anchor + k * A.period + (kt - A.anchor - k * A.period) * 0.5; }
+        else if (!ev.quiet && ++A.off >= 3) { A.off = 0; A.anchor = kt; } // pas na 3 kicks naast het raster opnieuw beginnen
+        if (Math.abs(err) < 0.22 || A.off === 0) {
+          if (t - A.lastFire > A.period * 0.5) ev.beat = true; // deze beat was nog niet verstuurd
+          A.nextBeat = A.anchor + Math.ceil((t + LAT - A.anchor) / A.period + 0.01) * A.period;
+        }
+      }
+      if (!A.nextBeat || A.nextBeat < t - A.period) A.nextBeat = A.anchor + Math.ceil((t - A.anchor) / A.period) * A.period;
+      if (!ev.beat && t >= A.nextBeat - LAT) { ev.beat = true; A.nextBeat += A.period; }
+    } else if (ev.low && !ev.quiet) ev.beat = true;
+    if (ev.beat) { if (t - A.lastFire < A.period * 0.45 && A.bpm) ev.beat = false; else { A.lastFire = t; A.beatN++; } }
+    ev.bar = ev.beat && A.beatN % 4 === 1;
+    return ev;
   };
-  M.raf = requestAnimationFrame(loop);
+  function pushOnset(t, v) { // onset-sterkte in vakjes van 10 ms (laatste 8 seconden)
+    if (A.oIdx < 0) { A.oT0 = t; A.oIdx = 0; }
+    const idx = Math.floor((t - A.oT0) * 100);
+    while (A.oIdx < idx) { A.oIdx++; A.oenv[A.oIdx % 800] = 0; }
+    A.oenv[idx % 800] = Math.max(A.oenv[idx % 800], v);
+  }
+  function estimateTempo() {
+    const L = 600; if (A.oIdx < L) return;
+    const x = new Float32Array(L); let mean = 0;
+    for (let i = 0; i < L; i++) { x[i] = A.oenv[(A.oIdx - L + 1 + i) % 800]; mean += x[i]; } mean /= L;
+    for (let i = 0; i < L; i++) x[i] -= mean;
+    let best = 0, bl = 0, sum = 0, n = 0; const ac = [];
+    for (let lag = 32; lag <= 100; lag++) { // 60..187 BPM
+      let s = 0; for (let i = lag; i < L; i++) s += x[i] * x[i - lag];
+      const bpm = 6000 / lag, w = Math.exp(-0.5 * (Math.log2(bpm / 120) / 0.9) ** 2);
+      ac[lag] = s * w; sum += Math.abs(ac[lag]); n++;
+      if (ac[lag] > best) { best = ac[lag]; bl = lag; }
+    }
+    if (!bl || best <= 0) { A.conf *= 0.8; return; }
+    const y0 = ac[bl - 1] ?? best, y2 = ac[bl + 1] ?? best, d = (y0 - y2) / (2 * (y0 - 2 * best + y2) || 1);
+    const lag = bl + Math.max(-0.5, Math.min(0.5, d)), bpm = 6000 / lag, conf = Math.min(1, best / (sum / n) / 6);
+    if (A.bpm && Math.abs(bpm / A.bpm - 1) < 0.04) { A.bpm = A.bpm * 0.8 + bpm * 0.2; A.conf = A.conf * 0.7 + conf * 0.3; }
+    else if (A.cand && Math.abs(bpm / A.cand - 1) < 0.04) { A.bpm = bpm; A.conf = conf; A.cand = 0; }
+    else { A.cand = bpm; A.conf *= 0.85; }
+    if (A.bpm) A.period = 60 / A.bpm;
+  }
+  return A;
+}
+
+// --- licht maken uit de analyse ---
+const LOOK = { base: [0, 200, 255], target: [0, 200, 255], hue: Math.random(), pulse: 0, white: 0, dropUntil: 0, pi: 0 };
+function nextBase(big) {
+  const pal = SP.palette.length >= 2 ? SP.palette : null;
+  if (pal) { LOOK.pi = (LOOK.pi + 1) % pal.length; return pal[LOOK.pi]; }
+  LOOK.hue = (LOOK.hue + (big ? 0.381966 : 0.09 * (Math.random() < 0.5 ? -1 : 1)) + 1) % 1;
+  return hsv(LOOK.hue, 1, 1);
+}
+const SHOW = { // bewegende effecten uit de lamp zelf (nummers uit Magic-Lantern)
+  calm: [199, 39, 3, 23],                       // 7-Color Gradual, Water, Trans, Tail
+  hype: [196, 77, 103, 83, 181, 57, 104, 84],   // Strobe, Race, Running, Wave, Flush, Close, Run Back, Wave Back
+};
+const SHOW_ALL = { calm: [199, 39, 40, 3, 4, 23, 24, 212], hype: [196, 77, 78, 103, 104, 83, 84, 181, 182, 187, 188, 57, 58, 193] };
+function songShow(A) { // eigen show per nummer: zelfde nummer = zelfde show
+  const key = SP.track?.id || 'bpm' + Math.round((A.bpm || 120) / 2);
+  if (LOOK.song === key) return; LOOK.song = key;
+  let h = 2166136261; for (const ch of key) h = Math.imul(h ^ ch.charCodeAt(0), 16777619);
+  const rnd = () => ((h = Math.imul(h ^ (h >>> 15), 2246822507) ^ Math.imul(h ^ (h >>> 13), 3266489909)) >>> 0) / 4294967296;
+  const pick = (l, n) => l.map(v => [rnd(), v]).sort((a, b) => a[0] - b[0]).slice(0, n).map(x => x[1]);
+  SHOW.calm = pick(SHOW_ALL.calm, 3); SHOW.hype = pick(SHOW_ALL.hype, 6);
+  LOOK.hue = rnd(); LOOK.fillEvery = [4, 8, 8, 16][Math.floor(rnd() * 4)];
+}
+function showEffect(id, A) {
+  const spd = A.bpm ? clamp(Math.round((A.bpm - 60) / 1.2 + 20), 20, 100) : 70;
+  send(V().effect(id)); send(V().speed(spd)); LOOK.fx = id; const fi = fxInfo(id); simStart(fi.name, fi.cat);
+}
+function lightFrame(ev, t, dt, A) {
+  if (S.music === 'slim' && V().melk) { // hele show: kleuren op de beat + bewegende lampeffecten
+    songShow(A);
+    const L = LOOK, inDrop = t < L.dropUntil;
+    if (ev.drop) { L.dropUntil = t + A.period * 32; L.dropBar = 0; L.fx = 0; L.white = 1; L.pulse = 1; L.target = nextBase(true); }
+    if (ev.bar) L.barN = (L.barN || 0) + 1;
+    let want = 0; // 0 = kleuren, anders een lampeffect
+    if (inDrop) { if (ev.bar) L.dropBar++; if (L.dropBar >= 2) want = S.showLampMic && V().mic && (L.dropBar >> 1) % 2 ? 'mic' : SHOW.hype[(L.dropBar >> 1) % SHOW.hype.length]; }
+    else if (ev.quiet) want = L.calmFx || (L.calmFx = SHOW.calm[Math.floor(Math.random() * SHOW.calm.length)]);
+    else if (L.barN % (L.fillEvery || 8) === (L.fillEvery || 8) - 1) want = SHOW.hype[Math.floor(L.barN / (L.fillEvery || 8)) % SHOW.hype.length]; // elke 8 maten een bewegende maat
+    if (!ev.quiet) L.calmFx = 0;
+    if (want) { if (L.fx !== want && (ev.beat || ev.quiet || !L.fx)) { if (L.fx === 'mic') send(V().mic(false)); if (want === 'mic') { L.fx = 'mic'; L.micN = ((L.micN || 0) + 1) % MIC_STYLES.length; lampMicOn(L.micN); simStart('7-Color Strobe', 'Basic'); } else showEffect(want, A); } return null; }
+    if (L.fx && !ev.beat) return null; // wacht met terugschakelen tot de volgende beat
+    if (L.fx && simCur) simStop();
+    if (L.fx === 'mic') send(V().mic(false));
+    L.fx = 0;
+  }
+  return colorFrame(ev, t, dt, A);
+}
+function colorFrame(ev, t, dt, A) {
+  const L = LOOK, per = A.bpm ? A.period : 0.45, inDrop = t < L.dropUntil;
+  if (ev.drop) { L.dropUntil = t + per * 32; L.white = 1; L.pulse = 1; L.target = nextBase(true); log('DROP'); }
+  switch (S.music) {
+    case 'slim':
+      if (ev.beat) { L.pulse = 1; if (ev.bar || inDrop) L.target = nextBase(true); else if (A.beatN % 2 === 0) L.target = nextBase(false); }
+      if (inDrop && ev.mid) L.white = Math.max(L.white, 0.55);
+      if (ev.quiet) { L.hue = (L.hue + dt * 0.03) % 1; L.target = SP.palette.length ? L.target : hsv(L.hue, 1, 1); }
+      break;
+    case 'kleur': if (ev.beat) { L.pulse = 1; L.target = nextBase(true); } break;
+    case 'puls': if (ev.beat) L.pulse = 1; L.target = S.color; break;
+    case 'regenboog': L.hue = (L.hue + dt * (0.04 + A.env * 0.25)) % 1; L.target = hsv(L.hue, 1, 1); if (ev.beat) L.pulse = 1; break;
+    case 'flits': L.target = S.color; if (ev.beat) { L.white = 1; L.pulse = 1; } break;
+    case 'spotify': if (ev.beat) { L.pulse = 1; L.target = spNextColor() || nextBase(true); } break;
+  }
+  const snap = ev.beat ? 0.85 : 1 - Math.exp(-dt / 0.25);
+  L.base = mix(L.base, L.target, snap);
+  L.pulse *= Math.exp(-dt / (per * (inDrop ? 0.22 : 0.38)));
+  L.white *= Math.exp(-dt / 0.09);
+  const floor = ev.quiet ? 0.12 : inDrop ? 0.1 : 0.2;
+  const br = Math.min(1, floor + (1 - floor) * Math.max(L.pulse, A.env * (ev.quiet ? 0.55 : 0.75)));
+  return mix(L.base, [255, 255, 255], L.white).map(v => v * br);
+}
+
+async function startMusic() {
+  stopAppFx(); stopMode(); lampActive = null; renderFx();
+  if (S.micLamp && V().mic) { S.micLamp = false; save(); send(V().mic(false)); renderLampMic(); }
+  const test = new URLSearchParams(location.search).get('testaudio');
+  let src;
+  M.ctx = new (window.AudioContext || window.webkitAudioContext)();
+  try {
+    if (test) {
+      M.el = new Audio(test); M.el.crossOrigin = 'anonymous'; M.el.loop = true;
+      src = M.ctx.createMediaElementSource(M.el); src.connect(M.ctx.destination); await M.el.play();
+    } else {
+      M.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+      src = M.ctx.createMediaStreamSource(M.stream);
+    }
+  } catch (e) { toast('Geen toegang tot de microfoon'); log('mic', e.message); M.ctx.close(); return; }
+  await M.ctx.resume();
+  const an = M.ctx.createAnalyser(); an.fftSize = 2048; an.smoothingTimeConstant = 0; src.connect(an);
+  M.A = makeAnalyzer(M.ctx, an); M.on = true; if (!power) setPower(true);
+  try { M.wake = await navigator.wakeLock?.request('screen'); } catch {}
+  $('#btnMic').textContent = '⏹ Stop'; setLabel('Muziekmodus');
+  let last = M.ctx.currentTime;
+  M.timer = setInterval(() => {
+    if (!M.on) return;
+    const t = M.ctx.currentTime, dt = Math.max(0.001, t - last); last = t;
+    const ev = M.A.frame(t), c = lightFrame(ev, t, dt, M.A) || LOOK.lastC || [0, 0, 0], fx = !!LOOK.fx; if (!fx) LOOK.lastC = c;
+    if (DEMO && (ev.beat || ev.drop)) (window._bl = window._bl || []).push([+t.toFixed(3), ev.drop ? 'D' : ev.bar ? 'B' : 'b', Math.round(M.A.bpm)]);
+    const A = M.A, inDrop = t < LOOK.dropUntil;
+    $('#meter').style.width = Math.round(A.env * 100) + '%';
+    const bt = $('#beat'); bt.style.background = `rgb(${c.map(Math.round)})`; bt.style.transform = `scale(${1 + LOOK.pulse * 0.3})`;
+    $('#mInfo').textContent = (A.bpm && A.conf > 0.35 ? Math.round(A.bpm) + ' BPM' : 'tempo zoeken…') + (inDrop ? ' · DROP' : ev.quiet ? ' · rustig' : '') + (fx ? ' · effect' : '');
+    const now = performance.now();
+    if (!fx && (ev.beat || ev.drop || now - M.sendT > 45)) { M.sendT = now; outColor(c); }
+  }, 12);
 }
 function stopMusic() {
-  if (!M.on) return; M.on = false; cancelAnimationFrame(M.raf);
-  M.stream?.getTracks().forEach(t => t.stop()); M.ctx?.close();
-  $('#btnMic').textContent = '🎤 Start muziekmodus'; $('#meter').style.width = '0'; $('#beat').style.transform = '';
+  if (!M.on) return; M.on = false; clearInterval(M.timer); if (simCur) simStop(); if (LOOK.fx === 'mic') send(V().mic(false)); LOOK.fx = 0; LOOK.barN = 0; LOOK.dropUntil = 0; LOOK.calmFx = 0;
+  M.stream?.getTracks().forEach(t => t.stop()); M.el?.pause(); M.el = null; M.ctx?.close(); M.wake?.release?.().catch(() => {});
+  $('#btnMic').textContent = '▶ Start'; $('#meter').style.width = '0'; $('#beat').style.transform = ''; $('#mInfo').textContent = '';
   setLabel('');
 }
 $('#btnMic').onclick = () => M.on ? (stopMusic(), outColor(S.color)) : startMusic();
@@ -696,11 +920,11 @@ function paletteOf(url) {
 function spNextColor() { if (!SP.palette.length) return null; SP.pi = (SP.pi + 1) % SP.palette.length; return SP.palette[SP.pi]; }
 function renderSpotify() {
   const el = $('#spCard'); if (!el) return;
-  if (!SP.tok) { el.innerHTML = `<div class="sprow"><div class="spic">🎧</div><div style="flex:1;min-width:0"><b>Spotify</b><small style="white-space:normal">Koppel Spotify voor de kleuren van de albumhoes</small></div><button class="pill acc" id="spIn">Koppelen</button></div>`; $('#spIn').onclick = spLogin; return; }
+  if (!SP.tok) { el.innerHTML = `<div class="sprow"><div class="spic">🎧</div><div style="flex:1;min-width:0"><b>Spotify</b><small style="white-space:normal">Kleuren van de albumhoes</small></div><button class="pill acc" id="spIn">Koppelen</button></div>`; $('#spIn').onclick = spLogin; return; }
   const t = SP.track;
-  el.innerHTML = `<div class="sprow">${t?.img ? `<img src="${esc(t.img)}" class="spimg">` : '<div class="spic">🎧</div>'}<div style="flex:1;min-width:0"><b>${t ? esc(t.name) : 'Spotify gekoppeld'}</b><small>${t ? esc(t.artist) : 'Speel iets af op Spotify'}</small></div><button class="pill" id="spOut">Ontkoppel</button></div>
+  el.innerHTML = `<div class="sprow">${t?.img ? `<img src="${esc(t.img)}" class="spimg">` : '<div class="spic">🎧</div>'}<div style="flex:1;min-width:0"><b>${t ? esc(t.name) : 'Spotify'}</b><small>${t ? esc(t.artist) : 'Niets aan het spelen'}</small></div><button class="pill" id="spOut">Ontkoppel</button></div>
     ${SP.palette.length ? `<div class="sppal">${SP.palette.map(c => `<button style="background:rgb(${c})" data-c="${c}"></button>`).join('')}</div>` : ''}
-    <label class="fd" style="margin-top:10px;display:flex"><input type="checkbox" id="spAuto" ${S.spAuto ? 'checked' : ''}>&nbsp;Lamp krijgt vanzelf de kleur van elk nieuw liedje</label>`;
+    <label class="fd" style="margin-top:10px;display:flex"><input type="checkbox" id="spAuto" ${S.spAuto ? 'checked' : ''}>&nbsp;Kleur wisselt mee met elk liedje</label>`;
   $('#spOut').onclick = spLogout;
   $$('#spCard .sppal button').forEach(b => b.onclick = () => pickColor(b.dataset.c.split(',').map(Number)));
   $('#spAuto').onchange = e => { S.spAuto = e.target.checked; save(); };
@@ -722,13 +946,28 @@ function renderSpotify() {
 })();
 
 // ---------- microfoon in de lamp ----------
+const MIC_STYLES = ['Pulse', 'Springen', 'Knipperen', 'Vloeien', 'Rennen', 'Golf', 'Strobe', 'Regenboog'];
+function lampMicOn(style) { send(V().mic(true)); send(V().micSens(S.micLampSens)); if (V().micStyle) send(V().micStyle(style)); }
 function renderLampMic() {
-  const ok = !!V().mic; $('#lampMicCard').style.display = ok ? '' : 'none'; if (!ok) return;
-  $('#lampMic').classList.toggle('act', S.micLamp); $('#lampMic').textContent = S.micLamp ? '⏹ Lamp-microfoon uit' : '🎙️ Lamp-microfoon aan';
+  const ok = !!V().mic; $('#musSeg').style.display = ok ? '' : 'none'; if (!ok) return;
+  $('#lampMic').textContent = S.micLamp ? '⏹ Stop' : '▶ Start';
+  const g = $('#micStyles'); g.innerHTML = '';
+  MIC_STYLES.forEach((n, i) => {
+    const b = document.createElement('button'); b.className = 'eff' + (S.micLamp && S.micStyle === i ? ' act' : '');
+    b.innerHTML = `<i>🎵</i><span>${n}</span>`;
+    b.onclick = () => { S.micStyle = i; save(); if (!S.micLamp) $('#lampMic').click(); else { lampMicOn(i); renderLampMic(); } };
+    g.appendChild(b);
+  });
+  $('#showLampMic').checked = S.showLampMic;
 }
+$('#showLampMic').onchange = e => { S.showLampMic = e.target.checked; save(); };
+$$('#musSeg button').forEach(b => b.onclick = () => {
+  $$('#musSeg button').forEach(x => x.classList.toggle('act', x === b));
+  $('#mus-phone').style.display = b.dataset.s === 'phone' ? '' : 'none';
+  $('#mus-lamp').style.display = b.dataset.s === 'lamp' ? '' : 'none';
+});
 $('#lampMic').onclick = () => {
-  S.micLamp = !S.micLamp; save(); if (S.micLamp) { stopAll(); if (!power) setPower(true); send(V().micSens(S.micLampSens)); }
-  send(V().mic(S.micLamp)); renderLampMic(); setLabel(S.micLamp ? 'Lamp luistert zelf mee' : '');
+  S.micLamp = !S.micLamp; save(); if (S.micLamp) { stopAll(); if (!power) setPower(true); lampMicOn(S.micStyle); } else send(V().mic(false)); renderLampMic(); setLabel(S.micLamp ? 'Lamp luistert zelf mee' : '');
 };
 slider('micLampSens', 'micLampSens', v => v + '%', v => V().micSens && sendLatest('micsens', V().micSens(v)));
 $('#spClient').value = S.spClient;
