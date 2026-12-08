@@ -1,0 +1,16 @@
+{
+  "name": "licht-iphone",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Licht: app voor mijn LED-driehoeken (iPhone)",
+  "dependencies": {
+    "@capacitor/core": "6.2.2",
+    "@capacitor/ios": "6.2.2",
+    "@capacitor/app": "^6.0.0",
+    "@capacitor/browser": "^6.0.0",
+    "@capacitor-community/bluetooth-le": "^6.0.0"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "6.2.2"
+  }
+}

@@ -1,0 +1,66 @@
+# Bouwt de iPhone-app (Licht.ipa) op een Mac van GitHub. Gratis; duurt ongeveer 10 minuten.
+# Niet ondertekend: iloader ondertekent hem met je eigen Apple ID bij het installeren.
+name: iPhone-app bouwen
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Onderdelen installeren
+        run: npm install
+      - name: iPhone-project maken
+        run: |
+          npx cap add ios
+          npx cap sync ios
+      - name: Instellingen (Bluetooth, microfoon, Spotify-terugkeer, icoon)
+        run: |
+          PL=ios/App/App/Info.plist
+          /usr/libexec/PlistBuddy -c "Add :NSBluetoothAlwaysUsageDescription string \"Licht gebruikt Bluetooth om je lamp aan te sturen.\"" $PL || true
+          /usr/libexec/PlistBuddy -c "Add :NSBluetoothPeripheralUsageDescription string \"Licht gebruikt Bluetooth om je lamp aan te sturen.\"" $PL || true
+          /usr/libexec/PlistBuddy -c "Add :NSMicrophoneUsageDescription string \"Licht luistert mee met de muziek zodat de lamp op de beat beweegt.\"" $PL || true
+          /usr/libexec/PlistBuddy -c "Add :CFBundleURLTypes array" $PL || true
+          /usr/libexec/PlistBuddy -c "Add :CFBundleURLTypes:0 dict" $PL
+          /usr/libexec/PlistBuddy -c "Add :CFBundleURLTypes:0:CFBundleURLName string nl.licht.lamp" $PL
+          /usr/libexec/PlistBuddy -c "Add :CFBundleURLTypes:0:CFBundleURLSchemes array" $PL
+          /usr/libexec/PlistBuddy -c "Add :CFBundleURLTypes:0:CFBundleURLSchemes:0 string licht" $PL
+          /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName Licht" $PL || /usr/libexec/PlistBuddy -c "Add :CFBundleDisplayName string Licht" $PL
+          /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString 1.${{ github.run_number }}" $PL || true
+          /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${{ github.run_number }}" $PL || true
+          /usr/libexec/PlistBuddy -c "Print" $PL | head -60
+          ICON=ios/App/App/Assets.xcassets/AppIcon.appiconset
+          rm -f $ICON/*
+          cp resources/icon-1024.png $ICON/icon-1024.png
+          cat > $ICON/Contents.json <<'JSON'
+          {"images":[{"filename":"icon-1024.png","idiom":"universal","platform":"ios","size":"1024x1024"}],"info":{"author":"xcode","version":1}}
+          JSON
+      - name: Bouwen
+        run: |
+          cd ios/App
+          xcodebuild -workspace App.xcworkspace -scheme App -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' \
+            -archivePath "$RUNNER_TEMP/App.xcarchive" archive \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" | tail -n 40
+          mkdir -p "$RUNNER_TEMP/Payload"
+          cp -R "$RUNNER_TEMP/App.xcarchive/Products/Applications/App.app" "$RUNNER_TEMP/Payload/"
+          cd "$RUNNER_TEMP" && zip -qr Licht.ipa Payload
+          ls -lh "$RUNNER_TEMP/Licht.ipa"
+      - name: Klaarzetten bij Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.${{ github.run_number }}
+          name: Licht 1.${{ github.run_number }}
+          body: Licht.ipa voor iPhone (installeren met iloader).
+          files: ${{ runner.temp }}/Licht.ipa
+          make_latest: true

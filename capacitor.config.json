@@ -1,0 +1,10 @@
+{
+  "appId": "nl.licht.lamp",
+  "appName": "Licht",
+  "webDir": "www",
+  "backgroundColor": "#0b1220",
+  "ios": { "contentInset": "never", "backgroundColor": "#0b1220", "allowsLinkPreview": false, "scrollEnabled": true },
+  "plugins": {
+    "BluetoothLe": { "displayStrings": { "scanning": "Lamp zoeken…", "cancel": "Annuleer", "availableDevices": "Gevonden", "noDeviceFound": "Geen lamp gevonden" } }
+  }
+}

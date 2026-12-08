@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="theme-color" content="#0b1220">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<title>Licht</title>
+<style>
+:root{--bg:#0b1220;--card:#141d2f;--card2:#1b263c;--line:#26334d;--txt:#e8eefc;--dim:#8a97b4;--acc:#35e0c8;--glow:#35e0c8;--r:16px}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;background:var(--bg);color:var(--txt);font:15px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;overscroll-behavior:none}
+body{padding:env(safe-area-inset-top) 0 calc(78px + env(safe-area-inset-bottom));min-height:100vh}
+button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
+header{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:10px;padding:12px 16px;background:linear-gradient(var(--bg) 70%,transparent)}
+.status{flex:1;display:flex;align-items:center;gap:8px;min-width:0}
+.dot{width:10px;height:10px;border-radius:50%;background:#e5484d;flex:none;box-shadow:0 0 8px currentColor}
+.dot.on{background:#30d158}.dot.busy{background:#ffb224}
+.status b{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.status small{color:var(--dim);display:block;font-size:12px}
+.pill{background:var(--card2);padding:9px 14px;border-radius:999px;font-weight:600;font-size:14px}
+.pill.acc{background:var(--acc);color:#04211c}
+.power{width:44px;height:44px;border-radius:50%;background:var(--card2);display:grid;place-items:center;font-size:20px;transition:.2s}
+.power.on{background:var(--acc);color:#04211c;box-shadow:0 0 18px var(--glow)}
+main{padding:0 16px}
+.view{display:none}.view.act{display:block;animation:f .2s}
+@keyframes f{from{opacity:0;transform:translateY(6px)}}
+.card{background:var(--card);border-radius:var(--r);padding:14px;margin-bottom:12px}
+.card h3{margin:0 0 10px;font-size:13px;letter-spacing:.06em;text-transform:uppercase;color:var(--dim);font-weight:600}
+#preview{display:block;width:100%;max-width:420px;margin:0 auto 6px;height:auto}
+.prevlbl{text-align:center;color:var(--dim);font-size:12px;margin:-4px 0 12px;min-height:16px}
+.wheelbox{display:flex;justify-content:center;padding:6px 0}
+#wheel{width:min(78vw,300px);height:min(78vw,300px);touch-action:none;border-radius:50%}
+.row{display:flex;align-items:center;gap:12px}
+.row label{min-width:86px;color:var(--dim);font-size:13px}
+input[type=range]{flex:1;-webkit-appearance:none;appearance:none;height:30px;background:transparent}
+input[type=range]::-webkit-slider-runnable-track{height:8px;border-radius:8px;background:var(--line)}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:26px;height:26px;border-radius:50%;background:#fff;margin-top:-9px;box-shadow:0 2px 8px #0008}
+input[type=range]::-moz-range-track{height:8px;border-radius:8px;background:var(--line)}
+input[type=range]::-moz-range-thumb{width:24px;height:24px;border-radius:50%;background:#fff;border:0}
+#bright::-webkit-slider-runnable-track{background:linear-gradient(90deg,#222,#fff)}
+#cct::-webkit-slider-runnable-track{background:linear-gradient(90deg,#ffb35c,#fff,#bfe0ff)}
+.val{min-width:38px;text-align:right;font-variant-numeric:tabular-nums;color:var(--dim);font-size:13px}
+.sw{display:grid;grid-template-columns:repeat(7,1fr);gap:9px}
+.sw button{aspect-ratio:1;border-radius:12px;border:2px solid transparent;position:relative}
+.sw button.add{background:var(--card2);color:var(--dim);font-size:22px}
+.sw button.sel{border-color:#fff}
+.seg{display:flex;background:var(--card2);border-radius:12px;padding:3px;margin-bottom:12px}
+.seg button{flex:1;padding:9px;border-radius:10px;color:var(--dim);font-weight:600;font-size:14px}
+.seg button.act{background:var(--acc);color:#04211c}
+.grid{display:grid;grid-template-columns:repeat(2,1fr);gap:9px}
+.eff{background:var(--card2);border-radius:14px;padding:13px 12px;text-align:left;display:flex;align-items:center;gap:10px;font-weight:600;font-size:14px;border:2px solid transparent;min-height:54px}
+.eff i{font-style:normal;font-size:20px}
+.eff.act{border-color:var(--acc);box-shadow:0 0 14px #35e0c855}
+.eff span{flex:1}
+.stepper{display:flex;align-items:center;gap:10px;justify-content:center;margin:6px 0 10px}
+.stepper button{width:52px;height:52px;border-radius:14px;background:var(--card2);font-size:24px;font-weight:700}
+.stepper .num{font-size:34px;font-weight:700;min-width:90px;text-align:center;font-variant-numeric:tabular-nums}
+.stepper .num small{display:block;font-size:12px;color:var(--dim);font-weight:500}
+.big{display:block;width:100%;padding:15px;border-radius:14px;background:var(--acc);color:#04211c;font-weight:700;font-size:16px}
+.big.sec{background:var(--card2);color:var(--txt)}
+.meter{height:14px;border-radius:8px;background:var(--line);overflow:hidden;margin:10px 0}
+.meter div{height:100%;width:0;background:linear-gradient(90deg,var(--acc),#ff3bd5);transition:width .05s}
+.beat{width:70px;height:70px;border-radius:50%;margin:8px auto;background:var(--card2);transition:transform .08s,background .08s}
+p.hint{color:var(--dim);font-size:13px;margin:8px 0 0}
+select,input[type=text]{width:100%;background:var(--card2);color:var(--txt);border:1px solid var(--line);border-radius:12px;padding:12px;font:inherit}
+nav{position:fixed;left:0;right:0;bottom:0;z-index:6;display:flex;background:#0f1828ee;backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-top:1px solid var(--line);padding:6px 6px calc(6px + env(safe-area-inset-bottom))}
+nav button{flex:1;display:flex;flex-direction:column;align-items:center;gap:2px;padding:6px 0;color:var(--dim);font-size:11px;font-weight:600}
+nav button i{font-style:normal;font-size:22px;filter:grayscale(1) opacity(.6)}
+nav button.act{color:var(--acc)}nav button.act i{filter:none}
+#log{font:11px/1.35 ui-monospace,Consolas,monospace;color:#9fb0d0;max-height:180px;overflow:auto;white-space:pre-wrap;background:#0a101c;border-radius:10px;padding:8px;margin-top:8px;display:none}
+.modal{position:fixed;inset:0;z-index:20;background:#000a;display:none;align-items:flex-end;justify-content:center}
+.modal.show{display:flex}
+.sheet{background:var(--card);width:100%;max-width:520px;border-radius:22px 22px 0 0;padding:22px 18px calc(22px + env(safe-area-inset-bottom));animation:up .25s}
+@keyframes up{from{transform:translateY(40px);opacity:0}}
+.sheet h2{margin:0 0 8px;font-size:20px}
+.sheet p{color:var(--dim);margin:0 0 16px}
+.sheet .btns{display:flex;gap:10px}.sheet .btns .big{flex:1}
+.toast{position:fixed;left:50%;bottom:calc(92px + env(safe-area-inset-bottom));transform:translateX(-50%);background:#000d;padding:10px 16px;border-radius:12px;font-size:14px;z-index:30;opacity:0;transition:.25s;pointer-events:none;max-width:90vw;text-align:center}
+.toast.show{opacity:1}
+a{color:var(--acc)}
+code{background:var(--card2);padding:1px 5px;border-radius:5px;font-size:12px;word-break:break-all}
+.chips{display:flex;gap:7px;overflow-x:auto;padding:2px 0 12px;scrollbar-width:none}.chips::-webkit-scrollbar{display:none}
+.chips button{flex:none;background:var(--card2);padding:8px 13px;border-radius:999px;font-weight:600;font-size:13px;color:var(--dim)}
+.chips button small{opacity:.6;font-weight:500}.chips button.act{background:var(--acc);color:#04211c}
+.moderow{display:flex;align-items:center;gap:10px;background:var(--card);border-radius:14px;padding:10px;margin-bottom:9px;border:2px solid transparent}
+.moderow.act{border-color:var(--acc)}
+.mplay{width:44px;height:44px;border-radius:50%;background:var(--acc);color:#04211c;font-size:17px;flex:none}
+.minfo{flex:1;min-width:0}.minfo span{font-weight:600}
+.mdots{display:flex;gap:4px;margin-top:5px}.mdots b{width:16px;height:16px;border-radius:5px}
+.medit{background:var(--card2);padding:8px 12px;border-radius:10px;font-size:13px;font-weight:600}
+.steps{display:flex;flex-direction:column;gap:7px;max-height:40vh;overflow:auto}
+.step{display:flex;align-items:center;gap:8px;background:var(--card2);border-radius:12px;padding:8px}
+.step .sn{width:22px;color:var(--dim);font-size:12px;text-align:center}
+.step input[type=color]{width:42px;height:34px;border:0;padding:0;background:none;border-radius:8px}
+.step input[type=number]{width:60px;background:var(--bg);color:var(--txt);border:1px solid var(--line);border-radius:8px;padding:6px;font:inherit}
+.step small{color:var(--dim)}.step button{color:var(--dim);font-size:16px;padding:4px 6px}
+.fd{display:flex;align-items:center;gap:4px;color:var(--dim);font-size:13px;flex:1}
+.sprow{display:flex;align-items:center;gap:12px}.sprow b{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.sprow small{color:var(--dim);font-size:12px;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.spic{width:52px;height:52px;border-radius:10px;background:#1db954;display:grid;place-items:center;font-size:24px;flex:none}
+.spimg{width:52px;height:52px;border-radius:10px;flex:none;object-fit:cover}
+.sppal{display:flex;gap:8px;margin-top:12px}.sppal button{flex:1;height:34px;border-radius:10px}
+.big:disabled{cursor:default}
+</style>
+</head>
+<body>
+<header>
+  <div class="status"><span class="dot" id="dot"></span><div style="min-width:0"><b id="stName">Niet verbonden</b><small id="stSub">Tik op Verbinden</small></div></div>
+  <button class="pill acc" id="btnConnect">Verbinden</button>
+  <button class="power" id="btnPower" title="Aan/uit">⏻</button>
+</header>
+<main>
+  <svg id="preview" viewBox="0 0 400 210"></svg>
+  <div class="prevlbl" id="prevLbl"></div>
+
+  <!-- KLEUR -->
+  <section class="view act" id="v-kleur">
+    <div class="card"><div class="wheelbox"><canvas id="wheel" width="600" height="600"></canvas></div></div>
+    <div class="card">
+      <div class="row"><label>Helderheid</label><input type="range" id="bright" min="1" max="100"><span class="val" id="brightV"></span></div>
+      <div class="row"><label>Wit warm/koud</label><input type="range" id="cct" min="0" max="100" value="50"><span class="val" id="cctV"></span></div>
+    </div>
+    <div class="card"><h3>Kleuren</h3><div class="sw" id="swatches"></div><p class="hint">Tik op + om de huidige kleur te bewaren. Houd een eigen kleur ingedrukt om hem te wissen.</p></div>
+  </section>
+
+  <!-- EFFECTEN -->
+  <section class="view" id="v-effect">
+    <div class="seg" id="effSeg"><button data-s="lamp" class="act">Lamp</button><button data-s="app">Telefoon</button><button data-s="modes">Mijn modi</button></div>
+    <div class="card"><div class="row"><label>Snelheid</label><input type="range" id="speed" min="1" max="100"><span class="val" id="speedV"></span></div></div>
+    <div id="eff-lamp"><div class="chips" id="fxCats"></div><div class="grid" id="lampEffects"></div><p class="hint">Alle effecten uit Magic-Lantern, gemaakt door de lamp zelf. Ze lopen ook door als je telefoon dicht gaat.</p></div>
+    <div id="eff-app" style="display:none"><div class="grid" id="appEffects"></div><p class="hint">Deze effecten maakt je telefoon. Laat de app open staan, anders stopt het effect.</p></div>
+    <div id="eff-modes" style="display:none"><div id="modeList"></div><button class="big" id="btnNewMode">+ Nieuwe modus maken</button></div>
+  </section>
+
+  <!-- MUZIEK -->
+  <section class="view" id="v-muziek">
+    <div class="card" id="spCard"></div>
+    <div class="card" style="text-align:center">
+      <div class="beat" id="beat"></div>
+      <div class="meter"><div id="meter"></div></div>
+      <button class="big" id="btnMic">🎤 Start muziekmodus</button>
+      <p class="hint">Je telefoon luistert mee met de muziek en de lamp volgt de beat. Zet de muziek op een speaker en leg je telefoon in de buurt.</p>
+    </div>
+    <div class="grid" id="musicModes"></div>
+    <div class="card" style="margin-top:12px">
+      <div class="row"><label>Gevoeligheid</label><input type="range" id="sens" min="1" max="100"><span class="val" id="sensV"></span></div>
+    </div>
+    <div class="card" id="lampMicCard"><h3>Microfoon in de lamp</h3>
+      <button class="big sec" id="lampMic">🎙️ Lamp-microfoon aan</button>
+      <div class="row" style="margin-top:8px"><label>Gevoeligheid</label><input type="range" id="micLampSens" min="1" max="100"><span class="val" id="micLampSensV"></span></div>
+      <p class="hint">Heeft je controller zelf een microfoontje, dan luistert de lamp hiermee zelf mee, ook als je telefoon dicht is.</p>
+    </div>
+  </section>
+
+  <!-- MEER -->
+  <section class="view" id="v-meer">
+    <div class="card"><h3>Lamp-type</h3>
+      <select id="variant"></select>
+      <button class="big sec" id="btnTest" style="margin-top:10px">Opnieuw testen welk type werkt</button>
+      <p class="hint">Er bestaan een paar soorten van deze controller die net andere commando's gebruiken. De app test dat zelf na de eerste keer verbinden.</p>
+    </div>
+    <div class="card"><h3>Spotify koppelen (eenmalig)</h3>
+      <ol class="hint" style="margin:0 0 10px;padding-left:18px">
+        <li>Ga naar <a href="https://developer.spotify.com/dashboard" target="_blank">developer.spotify.com/dashboard</a> en log in met je Spotify.</li>
+        <li>Klik <b>Create app</b>. Naam: Licht. Beschrijving: lamp.</li>
+        <li>Bij <b>Redirect URIs</b> zet je precies: <code id="spRedirect"></code> (klik Add). Zet ook <code>https://henri123455.github.io/licht-app/</code> en <code>licht://spotify</code> erbij.</li>
+        <li>Vink <b>Web API</b> aan, accepteer en klik <b>Save</b>.</li>
+        <li>Kopieer de <b>Client ID</b> en plak hem hieronder.</li>
+      </ol>
+      <input type="text" id="spClient" placeholder="Client ID" autocomplete="off" autocapitalize="off" spellcheck="false">
+    </div>
+    <div class="card"><h3>Hulp</h3>
+      <p class="hint" style="margin-top:0"><span class="webonly"><b>iPhone:</b> Safari kan geen Bluetooth. Open deze pagina in de gratis app <a href="https://apps.apple.com/app/bluefy-web-ble-browser/id1492822055" target="_blank">Bluefy</a>.<br><b>Android:</b> gewoon in Chrome.<br></span><b>Lukt verbinden niet?</b> Sluit Magic-Lantern helemaal af (veeg hem weg). De lamp kan maar met één app tegelijk verbonden zijn.</p>
+    </div>
+    <div class="card"><h3>Technisch</h3>
+      <div id="techInfo" class="hint" style="margin-top:0">–</div>
+      <button class="big sec" id="btnLog" style="margin-top:10px">Logboek tonen</button>
+      <div id="log"></div>
+    </div>
+  </section>
+</main>
+
+<nav id="nav">
+  <button data-v="kleur" class="act"><i>🎨</i>Kleur</button>
+  <button data-v="effect"><i>✨</i>Effecten</button>
+  <button data-v="muziek"><i>🎵</i>Muziek</button>
+  <button data-v="meer"><i>⚙️</i>Meer</button>
+</nav>
+
+<div class="modal" id="modal"><div class="sheet" id="sheet"></div></div>
+<div class="toast" id="toast"></div>
+<script src="capacitor.js"></script>
+<script src="effects.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
