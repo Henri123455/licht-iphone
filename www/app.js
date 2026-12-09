@@ -1349,7 +1349,12 @@ function learnNote() { // waarom het percentage (niet) stijgt
   if (st === 'on' && SP.track?.playing) return ' · leert';
   return '';
 }
-function pctTick() { const now = performance.now(); if (now - (M.pctT || 0) < 1000) return; M.pctT = now; const el = $('#spPct'); if (el && SP.track) el.textContent = 'Geleerd ' + learnPct(SP.track) + '%' + (M.on && M.A?.kind === 'sp' ? learnNote() : ''); }
+function showLabel(T) { return T.choreo ? 'Clubshow' : !T.map ? 'Opbouw zoeken' : !T.bpm ? 'Tempo zoeken' : 'Clubshow vanaf 90%'; }
+function pctTick() { const now = performance.now(); if (now - (M.pctT || 0) < 1000) return; M.pctT = now; const el = $('#spPct'); if (el && SP.track) el.textContent = 'Geleerd ' + learnPct(SP.track) + '%' + (M.on && M.A?.kind === 'sp' ? learnNote() : '');
+  const T = SP.track, pp = $('#spPart'), sl = $('#spShow');
+  if (!T.choreo && !T.mix90 && T.map && T.bpm && learnPct(T) >= 90) { T.mix90 = 1; songMix(T); } // net 90% gehaald: show meteen maken
+  if (sl) sl.textContent = showLabel(T);
+  if (pp) { const k = T.map ? secAt(T.map, spPos()).k : ''; pp.textContent = k ? 'Nu: ' + PART_NL[k] : ''; pp.style.display = k ? '' : 'none'; } }
 document.addEventListener('visibilitychange', () => { if (document.hidden && LEARN.id) learnSave(true); });
 function stopMusic() {
   if (!M.on) return; M.on = false; bgOn(false); clearInterval(M.timer); learnSave(); M.LA = null; if (simCur) simStop(); if (LOOK.fx === 'mic') send(V().mic(false)); LOOK.fx = 0; LOOK.barN = 0; LOOK.dropUntil = 0; LOOK.calmFx = 0;
@@ -1461,7 +1466,7 @@ function songMix(T) { // alle bronnen samen: wat het nauwkeurigst is gaat voor, 
   T.fade = songFades(T);
   T.mood = songMood(T);
   T.choreo = makeChoreo(T);
-  T.src = [T.beats ? 'Beats' : T.bpm ? 'Tempo' : '', T.lyrMap ? 'Tekst' : '', T.key ? (T.key.minor ? 'Mineur' : 'Majeur') : '', T.choreo ? 'Clubshow' : ''].filter(Boolean);
+  T.src = [T.beats ? 'Beats' : T.bpm ? 'Tempo' : '', T.lyrMap ? 'Tekst' : '', T.key ? (T.key.minor ? 'Mineur' : 'Majeur') : ''].filter(Boolean);
   renderSpotify();
 }
 function mergeMaps(pm, lm) {
@@ -1511,7 +1516,10 @@ function learnTick(ev, A) {
   if (LEARN.id !== T.id) { learnSave(); Object.assign(LEARN, { id: T.id, n: Math.ceil(T.dur / 500), e: [], b: [], d: [], bp: [], ph: [], lastPh: 0, k: [], loud: null, savedAt: null, pend: [] }); }
   const pos = spPos(), i = Math.floor(pos * 2); if (i < 0 || i >= LEARN.n) return;
   if ((A.shortE || 0) >= 0.0008) { LEARN.loud = pos; LEARN.deaf = false; }
-  else if (LEARN.loud == null || Math.abs(pos - LEARN.loud) > 8) { LEARN.deaf = true; return; } // al lang niets te horen (bv. AirPods): niets leren
+  else { // stil: rustig stuk of uitfaden telt mee, tenzij de microfoon al lang niets hoort (bv. AirPods)
+    const end = T.dur / 1000 - pos < 45, gap = LEARN.loud == null ? 1e9 : pos - LEARN.loud;
+    if (LEARN.loud == null || gap < -1 || gap > (end ? 60 : 25)) { LEARN.deaf = true; return; }
+  }
   // eerst vasthouden: pas opslaan als Spotify bevestigt dat de plek klopt (doorspoelen/pauze = weggooien)
   LEARN.pend.push({ t: performance.now(), i, e: Math.max(A.shortE || 0, 1e-4), b: Math.max(A.lowS || 0, 1e-4), d: ev.drop ? +pos.toFixed(1) : null, k: ev.low && (ev.lowStrength || 0) > 1 ? Math.round((pos - 0.035) * 1000) : null });
   if (pos - (LEARN.savedAt ?? pos) > 30 || pos < (LEARN.savedAt ?? 0) - 1) { LEARN.savedAt = pos; learnSave(true); } else if (LEARN.savedAt == null) LEARN.savedAt = pos;
@@ -1698,7 +1706,12 @@ async function spPoll() {
     else { T.progress = pred + err * 0.25; T.at = t1; learnCommit(t0); } // klein verschil: rustig bijsturen; metingen tot nu kloppen
     T.playing = j.is_playing; return;
   }
-  learnDrop('ander nummer');
+  const old = SP.track;
+  if (old && LEARN.id === old.id && old.playing && old.dur && spPos() > old.dur / 1000 - 12) { // natuurlijk afgelopen
+    learnCommit(Infinity); const L = LEARN; let last = -1; for (let i = 0; i < L.n; i++) if (L.e[i]) last = i;
+    if (last >= 0 && L.n - 1 - last <= 16) for (let i = last + 1; i < L.n; i++) { L.e[i] = 1e-4; L.b[i] = 1e-4; } // laatste stille stukje
+    learnSave();
+  } else learnDrop('ander nummer');
   const img = (it.album?.images || []).slice(-2)[0]?.url || it.album?.images?.[0]?.url;
   SP.track = { id: it.id, name: it.name, artist: (it.artists || []).map(a => a.name).join(', '), img, playing: j.is_playing, progress: j.progress_ms, at, dur: it.duration_ms, bpm: 0, map: undefined };
   songTempo(SP.track, it); songBeats(SP.track); songMap(SP.track, it);
@@ -1731,7 +1744,7 @@ function renderSpotify() {
   const el = $('#spCard'); if (!el) return;
   if (!SP.tok) { el.innerHTML = `<div class="sprow"><div class="spic">${ICON.music}</div><div style="flex:1;min-width:0"><b>Spotify</b><small style="white-space:normal">Kleuren van de albumhoes</small></div><button class="pill acc" id="spIn">Koppelen</button></div>`; $('#spIn').onclick = spLogin; return; }
   const t = SP.track;
-  el.innerHTML = `<div class="sprow">${t?.img ? `<img src="${esc(t.img)}" class="spimg">` : '<div class="spic">' + ICON.music + '</div>'}<div style="flex:1;min-width:0"><b>${t ? esc(t.name) : 'Spotify'}</b><small>${t ? esc(t.artist) : 'Niets aan het spelen'}</small>${t ? `<small class="srcs"><span id="spPct">Geleerd ${learnPct(t)}%</span>${(t.src || []).map(x => `<span>${x}</span>`).join('')}</small>` : ''}</div><button class="pill" id="spOut">Ontkoppel</button></div>
+  el.innerHTML = `<div class="sprow">${t?.img ? `<img src="${esc(t.img)}" class="spimg">` : '<div class="spic">' + ICON.music + '</div>'}<div style="flex:1;min-width:0"><b>${t ? esc(t.name) : 'Spotify'}</b><small>${t ? esc(t.artist) : 'Niets aan het spelen'}</small>${t ? `<small class="srcs"><span id="spPct">Geleerd ${learnPct(t)}%</span><span id="spPart" style="display:none"></span><span id="spShow">${showLabel(t)}</span>${(t.src || []).map(x => `<span>${x}</span>`).join('')}</small>` : ''}</div><button class="pill" id="spOut">Ontkoppel</button></div>
     ${SP.palette.length ? `<div class="sppal">${SP.palette.map(c => `<button style="background:rgb(${c})" data-c="${c}"></button>`).join('')}</div>` : ''}
     <label class="fd" style="margin-top:10px;display:flex"><input type="checkbox" id="spAuto" ${S.spAuto ? 'checked' : ''}>&nbsp;Kleur wisselt mee met elk liedje</label>
     <label class="fd" style="margin-top:6px;display:flex"><input type="checkbox" id="spLearn" ${S.spLearn === true ? 'checked' : ''}>&nbsp;Nummers leren via microfoon</label>`;
