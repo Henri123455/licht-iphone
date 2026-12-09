@@ -1030,6 +1030,7 @@ function proScene(part, mood, seed) { // hoe dit stuk eruitziet
 }
 function proFrame(ev, t, dt, A) {
   const L = LOOK, T = A.kind === 'sp' ? SP.track : null, pos = T ? spPos() : t;
+  if (T?.choreo && T.playing) return choreoFrame(ev, t, dt, A, T); // geleerd nummer: vooraf uitgeschreven clubshow
   const part = A.part || (t < L.dropUntil ? 'drop' : ev.quiet ? 'break' : 'verse');
   const mood = T ? moodAt(T, pos, part) : clamp(0.35 + A.env * 0.5 + (A.bpm > 120 ? 0.1 : A.bpm && A.bpm < 90 ? -0.12 : 0), 0, 1);
   const per = A.bpm ? A.period : 0.5;
@@ -1077,6 +1078,100 @@ function proFrame(ev, t, dt, A) {
 }
 
 function bgOn(on) { if (NATIVE) capPlug('Preferences')?.set({ key: 'showOn', value: on ? '1' : '0' }).catch(() => {}); } // show laten doorlopen op de achtergrond
+
+// ---------- clubshow: als een nummer geleerd is wordt de hele show vooraf uitgeschreven ----------
+// zoals een lichtontwerper: per frase van 8 maten een look, opbouw die steeds sneller gaat,
+// 1 tel zwart vlak voor de drop, op de drop een witte klap, daarna kleur-hits en lampeffecten om en om
+function makeChoreo(T) {
+  if (!T?.map || !T.bpm || !T.dur || !(learnPct(T) >= 90 || T.bzGrid)) return null;
+  const per = 60 / T.bpm, dur = T.dur / 1000;
+  const nB = T.beats ? T.beats.length : Math.floor((dur - (T.phase || 0)) / per);
+  const bt = i => T.beats ? T.beats[Math.min(i, nB - 1)] : (T.phase || 0) + i * per;
+  const isDown = i => T.downs ? T.downs.has(i) : i % 4 === 0;
+  const beatAt = t => { let lo = 0, hi = nB - 1; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (bt(m) <= t) lo = m; else hi = m - 1; } return lo; };
+  const barAt = t => { let i = beatAt(t - per * 0.5); for (let j = 0; j < 8 && !isDown(i); j++) i++; return i; };
+  let h = 2166136261; for (const ch of String(T.id)) h = Math.imul(h ^ ch.charCodeAt(0), 16777619);
+  const r = () => ((h = Math.imul(h ^ (h >>> 15), 2246822507) ^ Math.imul(h ^ (h >>> 13), 3266489909)) >>> 0) / 4294967296;
+  const mood = T.mood ?? 0.55, sad = mood < 0.4, happy = mood > 0.64;
+  const h0 = sad ? 0.56 + r() * 0.18 : r(), w = x => ((x % 1) + 1) % 1;
+  const P = { // kleurthema van dit nummer
+    calm: [h0, w(h0 + 0.06), w(h0 - 0.06)],
+    verse: sad ? [h0, w(h0 + 0.08)] : [h0, w(h0 + 0.12), w(h0 - 0.1)],
+    chorus: sad ? [h0, w(h0 + 0.1), w(h0 - 0.08)] : happy ? [h0, w(h0 + 0.33), w(h0 + 0.66)] : [h0, w(h0 + 0.18), w(h0 + 0.5)],
+    drop: sad ? [w(h0 + 0.05), w(h0 - 0.12)] : [h0, w(h0 + 0.5)],
+  };
+  const secs = T.map.map((x, i) => ({ k: x.k, b0: i ? barAt(x.t) : 0 })).filter((x, i, a) => !i || x.b0 > a[i - 1].b0);
+  secs.forEach((x, i) => { x.b1 = secs[i + 1]?.b0 ?? nB; });
+  const fxL = V().melk && !sad ? SHOW_ALL.hype.slice().sort(() => r() - 0.5) : [];
+  const cues = []; let drops = 0, choruses = 0;
+  secs.forEach((sc, si) => {
+    const add = (b0, b1, look, pal, o = {}) => { if (b1 > b0) cues.push({ b0, b1, look, pal, k: sc.k, si, ...o }); };
+    if (sc.k === 'drop') {
+      const d = drops++, sfx = fxL.length ? [fxL[(d * 2) % fxL.length], fxL[(d * 2 + 1) % fxL.length]] : [];
+      add(sc.b0, Math.min(sc.b1, sc.b0 + 4), sad ? 'bloom' : 'blind', P.drop);
+      for (let b = sc.b0 + 4, n = 0; b < sc.b1; b += 16, n++) add(b, Math.min(sc.b1, b + 16), sad ? 'bloom' : sfx.length && n % 2 ? 'fx' : 'hits', P.drop, { fx: sfx[(n >> 1) % 2], acc: !sad });
+    } else {
+      const c = sc.k === 'chorus' ? choruses++ : 0;
+      for (let b = sc.b0, n = 0; b < sc.b1; b += 32, n++) {
+        const e = Math.min(sc.b1, b + 32);
+        if (sc.k === 'intro' || sc.k === 'break' || sc.k === 'outro') add(b, e, happy && sc.k === 'intro' && n ? 'pulse' : 'wash', P.calm);
+        else if (sc.k === 'chorus') add(b, e, 'chase', P.chorus, { acc: !sad && (n % 2 === 1 || c > 0) });
+        else add(b, e, n % 2 ? 'pulse2' : 'pulse', P.verse);
+      }
+    }
+  });
+  // opbouw: de laatste maten voor een drop of refrein (alleen als het deel ervoor iets anders is)
+  for (let s = 1; s < secs.length; s++) {
+    const sc = secs[s], pv = secs[s - 1];
+    if (!(sc.k === 'drop' || sc.k === 'chorus') || pv.k === sc.k || pv.k === 'drop') continue;
+    const L = Math.min(sc.k === 'drop' ? 32 : 16, sc.b0 - pv.b0); if (L < 8) continue;
+    const from = sc.b0 - L;
+    for (const c of cues) if (c.b1 > from && c.b0 < sc.b0) { if (c.b0 >= from) c.b1 = c.b0; else c.b1 = from; }
+    const pvPal = cues.find(c => c.si === s - 1)?.pal || P.verse, toPal = cues.find(c => c.si === s)?.pal || P.chorus;
+    cues.push({ b0: from, b1: sc.b0, look: 'build', pal: [pvPal[0], toPal[0], toPal[1] ?? toPal[0]], k: 'build', si: s - 1, black: sc.k === 'drop' && !sad });
+  }
+  const out = cues.filter(x => x.b1 > x.b0).sort((a, b) => a.b0 - b.b0);
+  log('clubshow', T.name || T.id, out.map(x => x.look + '@' + Math.round(bt(x.b0))).join(' '));
+  return out;
+}
+function choreoFrame(ev, t, dt, A, T) {
+  const C = T.choreo, L = LOOK, i = Math.max(0, A.beatN || 0);
+  if (PRO.cc !== C) { PRO.cc = C; PRO.ci = 0; PRO.cueAt = null; }
+  if (!C[PRO.ci] || C[PRO.ci].b0 > i || C[PRO.ci].b1 <= i) PRO.ci = Math.max(0, C.findIndex(x => x.b0 <= i && x.b1 > i));
+  const c = C[PRO.ci]; if (!c) return null;
+  if (ev.beat) PRO.lastBeatT = t;
+  const k = i - c.b0, per = A.period || 0.5, frac = clamp((t - (PRO.lastBeatT ?? t)) / per, 0, 0.999), pal = c.pal, n = pal.length;
+  const col = j => hsv(pal[((j % n) + n) % n], 1, 1), newCue = PRO.cueAt !== c; if (newCue) PRO.cueAt = c;
+  // lampeffect
+  if (c.look === 'fx' && c.fx) { if (L.fx !== c.fx && (ev.beat || newCue)) { songShow(A); showEffect(c.fx, A); } return null; }
+  if (L.fx) { if (!ev.beat && !newCue) return null; if (simCur) simStop(); L.fx = 0; }
+  let snapT = 0.12;
+  switch (c.look) {
+    case 'wash': { const u = (k + frac) / 8, j = Math.floor(u), f = u - j; L.target = mix(col(j), col(j + 1), f * f * (3 - 2 * f)); snapT = 0.4; break; }
+    case 'pulse': if (ev.bar || newCue) L.target = col(Math.floor(k / 4)); break;
+    case 'pulse2': if ((ev.beat && k % 2 === 0) || newCue) L.target = col(k >> 1); break;
+    case 'chase': if (ev.beat || newCue) { L.target = col(k); if (c.acc && k % 2 === 1) L.white = Math.max(L.white, 0.55); } break;
+    case 'blind': if (ev.beat || newCue) { L.target = col(k); L.white = 1; } break;
+    case 'hits': if (ev.beat || newCue) { L.target = col(k); if (c.acc && k % 2 === 1) L.white = Math.max(L.white, 0.5); } break;
+    case 'bloom': if (ev.bar || newCue) { L.target = col(k >> 2); L.white = Math.max(L.white, 0.25); } snapT = 0.3; break;
+    case 'build': {
+      const left = c.b1 - i, len = c.b1 - c.b0;
+      if (c.black && left === 1) { L.base = [0, 0, 0]; L.target = col(1); return [0, 0, 0]; } // 1 tel zwart voor de drop
+      const step = left > len / 2 ? 2 : left > 4 ? 1 : 0.5; // steeds sneller: halve maat -> tel -> halve tel
+      const q = Math.floor((k + frac) / step);
+      if (q !== PRO.bq || newCue) { PRO.bq = q; L.target = col(q); if (left <= 4) L.white = Math.max(L.white, 0.35); }
+      break;
+    }
+  }
+  if (ev.drop) { L.dropUntil = t + per * 32; L.white = (T.mood ?? 0.55) < 0.4 ? 0.4 : 1; }
+  const smooth = c.look === 'wash' || c.look === 'bloom';
+  L.base = mix(L.base, L.target, smooth ? 1 - Math.exp(-dt / snapT) : ev.beat || newCue ? 0.9 : 1 - Math.exp(-dt / snapT));
+  L.white *= Math.exp(-dt / 0.09);
+  L.dim = L.dim ?? 1; const wd = A.dim ?? 1;
+  L.dim = ev.drop ? 1 : L.dim + (wd - L.dim) * (1 - Math.exp(-dt / (wd < L.dim ? 0.35 : 0.15)));
+  return mix(L.base, [255, 255, 255], L.white).map(v => v * L.dim);
+}
+
 async function startMusic() {
   stopAppFx(); stopMode(); lampActive = null; renderFx();
   if (S.micLamp && V().mic) { S.micLamp = false; save(); send(V().mic(false)); renderLampMic(); }
@@ -1365,7 +1460,8 @@ function songMix(T) { // alle bronnen samen: wat het nauwkeurigst is gaat voor, 
   T.energy = pr ? profEnergy(pr) : null;
   T.fade = songFades(T);
   T.mood = songMood(T);
-  T.src = [T.beats ? 'Beats' : T.bpm ? 'Tempo' : '', T.lyrMap ? 'Tekst' : '', T.key ? (T.key.minor ? 'Mineur' : 'Majeur') : ''].filter(Boolean);
+  T.choreo = makeChoreo(T);
+  T.src = [T.beats ? 'Beats' : T.bpm ? 'Tempo' : '', T.lyrMap ? 'Tekst' : '', T.key ? (T.key.minor ? 'Mineur' : 'Majeur') : '', T.choreo ? 'Clubshow' : ''].filter(Boolean);
   renderSpotify();
 }
 function mergeMaps(pm, lm) {
