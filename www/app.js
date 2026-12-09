@@ -844,7 +844,7 @@ function makeAnalyzer(ctx, an) {
     ev.quiet = quiet && t - A.quietSince > 1;
     ev.drop = false;
     if (A.wasQuiet && ev.low && !quiet && A.lowS > A.lowL * 0.8) { ev.drop = true; A.wasQuiet = false; }
-    A.dim = A.wasQuiet ? 0.4 : 1; // opbouw naar de drop: minder fel
+    A.dim = 1; // vaste felheid: de microfoon weet niet zeker wanneer een drop komt, dus niet zelf dimmen
     // tempo elke halve seconde opnieuw schatten
     if (t - A.lastTempo > 0.5) { A.lastTempo = t; estimateTempo(t); }
     // beat: voorspeld raster als het tempo zeker is, anders direct op de kick
@@ -1254,9 +1254,9 @@ function fadeAt(F, pos) {
 function songDim(T, pos, per) { // felheid: 1, behalve in-/uitfaden en vlak voor een drop
   let d = fadeAt(T.fade || (T.fade = songFades(T)), pos);
   if (T.map) { // vlak voor een drop: 4 maten zachter, dan op de drop vol
-    const nx = T.map.find(x => x.t > pos && (x.k === 'drop' || x.k === 'chorus'));
+    const nx = T.map.find(x => x.t > pos && x.k === 'drop'); // alleen voor een echte drop, niet voor elk refrein
     const prev = T.map.filter(x => x.t <= pos).pop();
-    if (nx && prev && prev.k !== nx.k && prev.k !== 'drop') { const left = nx.t - pos, span = per * 16; if (left < span) d = Math.min(d, 0.25 + 0.75 * left / span); }
+    if (nx && prev && prev.k !== 'drop' && prev.k !== 'chorus') { const left = nx.t - pos, span = per * 16; if (left < span) d = Math.min(d, 0.25 + 0.75 * left / span); }
   }
   return d;
 }
