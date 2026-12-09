@@ -188,10 +188,10 @@ async function nativeAttach(id, name) {
   await afterConnect(name, ch.uuid.toLowerCase(), ch.properties);
 }
 let autoBusy = false;
-async function nativeAutoConnect() { // bij openen meteen verbinden: eerst de vorige lamp, anders stil zoeken naar een lamp
-  if (autoBusy || BLE.connected || !await nbInit()) return; autoBusy = true;
+async function nativeAutoConnect(quiet) { // bij openen meteen verbinden: eerst de vorige lamp, anders stil zoeken naar een lamp
+  if (autoBusy || BLE.connected || (reconBusy && !quiet) || !await nbInit()) return false; autoBusy = true;
   try {
-    if (S.lastId) { try { await nativeAttach(S.lastId, S.lastName); return; } catch (e) { log('auto direct', e.message); } }
+    if (S.lastId) { try { await nativeAttach(S.lastId, S.lastName); return true; } catch (e) { log('auto direct', e.message); } }
     setStatus('busy', S.lastName || 'Lamp', 'Lamp zoeken…');
     const pick = await new Promise(async res => {
       let sub, end = setTimeout(() => res(null), 15000);
@@ -203,22 +203,33 @@ async function nativeAutoConnect() { // bij openen meteen verbinden: eerst de vo
       res.sub = sub; nativeAutoConnect.sub = sub;
     });
     try { await NB().stopLEScan(); } catch {} nativeAutoConnect.sub?.remove();
-    if (!pick) return setStatus('off', 'Niet verbonden', 'Tik op Verbinden');
-    await nativeAttach(pick.id, pick.name);
-  } catch (e) { log('auto', e.message); setStatus('off', 'Niet verbonden', 'Tik op Verbinden'); }
+    if (!pick) { if (!quiet) setStatus('off', 'Niet verbonden', 'Tik op Verbinden'); return false; }
+    await nativeAttach(pick.id, pick.name); return true;
+  } catch (e) { log('auto', e.message); if (!quiet) setStatus('off', 'Niet verbonden', 'Tik op Verbinden'); return false; }
   finally { autoBusy = false; }
 }
-document.addEventListener('visibilitychange', () => { if (!document.hidden && NATIVE && !DEMO && !BLE.connected) setTimeout(nativeAutoConnect, 400); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden && NATIVE && !DEMO && !BLE.connected && !reconBusy) setTimeout(nativeAutoConnect, 400); });
 
-let reconTry = 0;
+let reconTry = 0, reconBusy = false;
 async function onDisc() {
   BLE.connected = false; log('verbinding weg');
+  if (reconBusy) return; reconBusy = true;
   setStatus('busy', S.lastName || 'Lamp', 'Verbinding weg, opnieuw…');
-  for (reconTry = 0; reconTry < 4; reconTry++) {
-    await sleep(1200 + reconTry * 1500);
-    try { if (NATIVE) await nativeAttach(BLE.native.id, BLE.native.name); else await attach(BLE.device); return; } catch (e) { log('reconnect', e.message); }
-  }
-  setStatus('off', 'Niet verbonden', 'Tik op Verbinden');
+  try {
+    for (reconTry = 0; !BLE.connected; reconTry++) {
+      await sleep(Math.min(5000, 600 + reconTry * 800));
+      if (BLE.connected) break;
+      try {
+        if (NATIVE) {
+          try { await NB().disconnect({ deviceId: BLE.native.id }); } catch {} // oude verbinding echt opruimen
+          if (reconTry % 3 === 2) { if (await nativeAutoConnect(true)) break; } // af en toe opnieuw zoeken
+          else await nativeAttach(BLE.native.id, BLE.native.name);
+        } else await attach(BLE.device);
+        break;
+      } catch (e) { log('reconnect', e.message); setStatus('busy', S.lastName || 'Lamp', 'Opnieuw verbinden…'); }
+      if (!NATIVE && reconTry >= 6) { setStatus('off', 'Niet verbonden', 'Tik op Verbinden'); break; }
+    }
+  } finally { reconBusy = false; }
 }
 
 // schrijfwachtrij: commando's na elkaar, kleuren samengevoegd (alleen de nieuwste)
