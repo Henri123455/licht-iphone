@@ -32,3 +32,69 @@ s = s.replace(/(func applicationWillEnterForeground\(_ application: UIApplicatio
         keepAlive?.stop(); keepAlive = nil`);
 fs.writeFileSync(f, s);
 console.log(s);
+
+// eigen microfoon (mengt met Spotify, i.p.v. de webview-microfoon die Spotify onderbreekt)
+fs.appendFileSync(f, `
+
+@objc(LichtMicPlugin)
+public class LichtMicPlugin: CAPPlugin, CAPBridgedPlugin {
+    public let identifier = "LichtMicPlugin"
+    public let jsName = "LichtMic"
+    public let pluginMethods: [CAPPluginMethod] = [
+        CAPPluginMethod(name: "start", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "stop", returnType: CAPPluginReturnPromise)
+    ]
+    let engine = AVAudioEngine()
+    var running = false
+    var observer: NSObjectProtocol?
+    func session() throws {
+        let s = AVAudioSession.sharedInstance()
+        try s.setCategory(.playAndRecord, mode: .default, options: [.mixWithOthers, .allowBluetoothA2DP, .defaultToSpeaker])
+        try s.setActive(true)
+    }
+    @objc func start(_ call: CAPPluginCall) {
+        AVAudioSession.sharedInstance().requestRecordPermission { ok in
+            DispatchQueue.main.async {
+                guard ok else { call.reject("geen toestemming"); return }
+                do {
+                    try self.session()
+                    let input = self.engine.inputNode
+                    let fmt = input.outputFormat(forBus: 0)
+                    if !self.running {
+                        input.removeTap(onBus: 0)
+                        input.installTap(onBus: 0, bufferSize: 1024, format: fmt) { buf, _ in
+                            guard let ch = buf.floatChannelData?[0] else { return }
+                            let data = Data(bytes: ch, count: Int(buf.frameLength) * 4)
+                            self.notifyListeners("pcm", data: ["d": data.base64EncodedString(), "r": fmt.sampleRate])
+                        }
+                        try self.engine.start(); self.running = true
+                        self.observer = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: self.engine, queue: .main) { _ in
+                            if self.running && !self.engine.isRunning { try? self.session(); try? self.engine.start() }
+                        }
+                    }
+                    call.resolve(["rate": fmt.sampleRate])
+                } catch { call.reject(error.localizedDescription) }
+            }
+        }
+    }
+    @objc func stop(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            if let o = self.observer { NotificationCenter.default.removeObserver(o); self.observer = nil }
+            self.engine.inputNode.removeTap(onBus: 0); self.engine.stop(); self.running = false
+            call.resolve()
+        }
+    }
+}
+
+class LichtViewController: CAPBridgeViewController {
+    override open func capacitorDidLoad() {
+        bridge?.registerPluginInstance(LichtMicPlugin())
+    }
+}
+`);
+const sb = 'ios/App/App/Base.lproj/Main.storyboard';
+let st = fs.readFileSync(sb, 'utf8');
+if (!/customClass="CAPBridgeViewController"/.test(st)) { console.error('storyboard: CAPBridgeViewController niet gevonden'); process.exit(1); }
+st = st.replace('customClass="CAPBridgeViewController"', 'customClass="LichtViewController"').replace('customModule="Capacitor"', 'customModule="App" customModuleProvider="target"');
+fs.writeFileSync(sb, st);
+console.log(st);

@@ -777,11 +777,19 @@ function renderMusic() {
   for (const m of MUSIC) {
     const b = document.createElement('button'); b.className = 'eff' + (S.music === m.id ? ' act' : '');
     b.innerHTML = `${swatch(m.id === 'puls' || m.id === 'flits' ? [S.color, ...(m.id === 'flits' ? [CC.W] : [])] : cl(MUS_COLS[m.id] || 'W'))}<span>${m.n}</span>`;
-    b.onclick = () => { S.music = m.id; save(); renderMusic(); };
+    b.onclick = () => { S.music = m.id; save(); renderMusic(); if (M.on) switchMusicNow(); };
     g.appendChild(b);
   }
 }
 
+function switchMusicNow() { // andere modus tijdens de show: meteen overschakelen
+  const L = LOOK;
+  if (L.fx === 'mic') send(V().mic(false));
+  if (L.fx) { L.fx = 0; if (simCur) simStop(); }
+  L.calmFx = 0; L.barN = 0; L.dropBar = 0; L.song = null; PRO.key = ''; PRO.scene = null;
+  L.target = nextBase(true); L.base = L.target; L.white = 0;
+  M.sendT = 0; outColor(L.base.map(v => v * (L.dim ?? 1)));
+}
 // --- analyse ---
 function makeAnalyzer(ctx, an) {
   const N = an.frequencyBinCount, hz = ctx.sampleRate / an.fftSize;
@@ -1074,9 +1082,12 @@ async function startMusic() {
   if (S.micLamp && V().mic) { S.micLamp = false; save(); send(V().mic(false)); renderLampMic(); }
   if (S.musSrc === 'spotify') return startSpotifyShow();
   const test = new URLSearchParams(location.search).get('testaudio');
-  let src;
-  M.ctx = new (window.AudioContext || window.webkitAudioContext)();
-  try {
+  let src, nan = null;
+  if (NATIVE && !test) { // eigen microfoon: mengt met Spotify
+    try { const nm = await nativeMic(); M.ctx = nm.ctx; nan = nm.an; } catch (e) { log('eigen mic', e.message); }
+  }
+  if (!nan) M.ctx = new (window.AudioContext || window.webkitAudioContext)();
+  if (!nan) try {
     if (test) {
       M.el = new Audio(test); M.el.crossOrigin = 'anonymous'; M.el.loop = true;
       src = M.ctx.createMediaElementSource(M.el); src.connect(M.ctx.destination); await M.el.play();
@@ -1086,7 +1097,7 @@ async function startMusic() {
     }
   } catch (e) { toast('Geen toegang tot de microfoon'); log('mic', e.message); M.ctx.close(); return; }
   await M.ctx.resume();
-  const an = M.ctx.createAnalyser(); an.fftSize = 2048; an.smoothingTimeConstant = 0; src.connect(an);
+  let an = nan; if (!an) { an = M.ctx.createAnalyser(); an.fftSize = 2048; an.smoothingTimeConstant = 0; src.connect(an); }
   M.A = makeAnalyzer(M.ctx, an); M.on = true; if (!power) setPower(true); if (SP.tok) spStart(true);
   try { M.wake = await navigator.wakeLock?.request('screen'); } catch {}
   $('#btnMic').textContent = '⏹ Stop'; setLabel('Muziekmodus'); bgOn(true);
@@ -1203,10 +1214,30 @@ async function startSpotifyShow() {
     if (!fx && (ev.beat || ev.drop || now - M.sendT > 45)) { M.sendT = now; outColor(c); }
   }, 12);
 }
+async function nativeMic() { // eigen iPhone-microfoon: mengt met Spotify (de webview-microfoon onderbreekt Spotify)
+  const P = capPlug('LichtMic'); if (!P) throw new Error('geen eigen microfoon');
+  const N = 2048, ring = new Float32Array(N), win = new Float32Array(N).map((_, i) => 0.42 - 0.5 * Math.cos(2 * Math.PI * i / N) + 0.08 * Math.cos(4 * Math.PI * i / N));
+  let w = 0, rate = 48000;
+  const sub = await P.addListener('pcm', e => {
+    const b = atob(e.d), u = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i);
+    const f = new Float32Array(u.buffer, 0, u.length >> 2); for (let i = 0; i < f.length; i++) { ring[w] = f[i]; w = (w + 1) % N; }
+  });
+  try { const r = await P.start(); rate = r?.rate || rate; } catch (e) { sub.remove(); throw e; }
+  const t0 = performance.now(), re = new Float32Array(N), im = new Float32Array(N);
+  const an = { fftSize: N, frequencyBinCount: N / 2,
+    getFloatTimeDomainData(o) { for (let i = 0; i < N; i++) o[i] = ring[(w + i) % N]; },
+    getFloatFrequencyData(o) { for (let i = 0; i < N; i++) { re[i] = ring[(w + i) % N] * win[i]; im[i] = 0; } fft(re, im); for (let k = 0; k < N / 2; k++) o[k] = 20 * Math.log10(Math.hypot(re[k], im[k]) / N + 1e-12); } };
+  const ctx = { sampleRate: rate, get currentTime() { return (performance.now() - t0) / 1000; }, resume: async () => {}, close() { sub.remove(); P.stop().catch(() => {}); } };
+  return { ctx, an };
+}
 async function learnMicOn() { // microfoon luistert stil mee om het hele nummer te leren
   if (M.LA || !M.on || M.A?.kind !== 'sp') return;
   LEARN.state = 'start';
   try {
+    if (NATIVE) { // eigen microfoon: Spotify blijft spelen
+      const nm = await nativeMic(); if (!M.on || !S.spLearn) return nm.ctx.close();
+      M.ctx = nm.ctx; M.LA = makeAnalyzer(M.ctx, nm.an); LEARN.state = 'on'; return;
+    }
     const st = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
     if (!M.on || !S.spLearn) return st.getTracks().forEach(t => t.stop());
     M.stream = st; M.ctx = new (window.AudioContext || window.webkitAudioContext)(); await M.ctx.resume();
