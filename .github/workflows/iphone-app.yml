@@ -23,10 +23,7 @@ jobs:
       - name: iPhone-project maken
         run: |
           npx cap add ios
-          AD=ios/App/App/AppDelegate.swift
-          perl -0pi -e 's/import UIKit/import UIKit\nimport AVFoundation/' $AD
-          perl -0pi -e 's/(didFinishLaunchingWithOptions[^{]*\{)/$1\n        try? AVAudioSession.sharedInstance().setCategory(.playAndRecord, mode: .default, options: [.mixWithOthers, .allowBluetoothA2DP, .defaultToSpeaker])/' $AD
-          grep -n "AVAudioSession" $AD || true
+          node scripts/appdelegate.js
           npx cap sync ios
       - name: Instellingen (Bluetooth, microfoon, Spotify-terugkeer, icoon)
         run: |
@@ -36,6 +33,7 @@ jobs:
           /usr/libexec/PlistBuddy -c "Add :NSMicrophoneUsageDescription string \"Licht luistert mee met de muziek zodat de lamp op de beat beweegt.\"" $PL || true
           /usr/libexec/PlistBuddy -c "Add :UIBackgroundModes array" $PL || true
           /usr/libexec/PlistBuddy -c "Add :UIBackgroundModes:0 string audio" $PL || true
+          /usr/libexec/PlistBuddy -c "Add :UIBackgroundModes:1 string bluetooth-central" $PL || true
           /usr/libexec/PlistBuddy -c "Add :CFBundleURLTypes array" $PL || true
           /usr/libexec/PlistBuddy -c "Add :CFBundleURLTypes:0 dict" $PL
           /usr/libexec/PlistBuddy -c "Add :CFBundleURLTypes:0:CFBundleURLName string nl.licht.lamp" $PL
