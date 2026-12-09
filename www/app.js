@@ -171,7 +171,8 @@ async function nativeConnect() {
 async function nativeAttach(id, name) {
   setStatus('busy', name || 'Lamp', 'Verbinden…');
   if (discHandle) { discHandle.remove(); discHandle = null; }
-  discHandle = await NB().addListener('disconnected|' + id, () => onDisc());
+  const gen = BLE.gen = (BLE.gen || 0) + 1; // oude meldingen van een vorige verbinding negeren
+  discHandle = await NB().addListener('disconnected|' + id, () => { if (gen === BLE.gen) onDisc(); else log('oude verbreekmelding genegeerd'); });
   await NB().connect({ deviceId: id, timeout: 8000 });
   const { services } = await NB().getServices({ deviceId: id });
   let svc = null, ch = null;
@@ -221,7 +222,7 @@ async function onDisc() {
       if (BLE.connected) break;
       try {
         if (NATIVE) {
-          try { await NB().disconnect({ deviceId: BLE.native.id }); } catch {} // oude verbinding echt opruimen
+          BLE.gen = (BLE.gen || 0) + 1; try { await NB().disconnect({ deviceId: BLE.native.id }); } catch {} // oude verbinding opruimen (die melding telt niet)
           if (reconTry % 3 === 2) { if (await nativeAutoConnect(true)) break; } // af en toe opnieuw zoeken
           else await nativeAttach(BLE.native.id, BLE.native.name);
         } else await attach(BLE.device);
@@ -333,7 +334,9 @@ function setPower(on) {
 function applyAll() {
   send(V().on()); power = true; $('#btnPower').classList.add('on');
   send(V().bright(S.bright));
-  outColor(S.color);
+  if (M.on) return; // muziekshow stuurt zelf kleuren
+  if (S.lastWhite) { const v = S.cct; send(V().cct(Math.round(100 - v), Math.round(v))); } // wit blijft wit na opnieuw verbinden
+  else outColor(S.color);
 }
 
 // ---------- V-vorm preview (12 driehoeken) ----------
@@ -410,6 +413,7 @@ function pickWheel(e) {
   pickColor(c, false);
 }
 function pickColor(c, moveMarker = true) {
+  S.lastWhite = false;
   stopAll(); if (!power) { power = true; $('#btnPower').classList.add('on'); send(V().on()); }
   S.color = c; save(); outColor(c); if (moveMarker) markerFromColor(c); renderSwatches(); setLabel('');
 }
@@ -456,7 +460,7 @@ function slider(id, key, fmt, onInput) {
 slider('bright', 'bright', v => v + '%', v => { sendLatest('bright', V().bright(v)); drawPreview(); });
 slider('cct', 'cct', v => v < 40 ? 'warm' : v > 60 ? 'koud' : 'neutraal', v => {
   stopAll(); const w = Math.round(100 - v), c = Math.round(v);
-  sendLatest('cct', V().cct(w, c));
+  sendLatest('cct', V().cct(w, c)); S.lastWhite = true;
   out = mix([255, 170, 90], [200, 225, 255], v / 100).map(Math.round); drawPreview(); setLabel('Wit');
 });
 slider('speed', 'speed', v => v + '%', v => { sendLatest('speed', V().speed(v)); });
