@@ -791,7 +791,8 @@ function renderMusic() {
   const g = $('#musicModes'); g.innerHTML = '';
   for (const m of MUSIC) {
     const b = document.createElement('button'); b.className = 'eff' + (S.music === m.id ? ' act' : '');
-    b.innerHTML = `${swatch(m.id === 'puls' || m.id === 'flits' ? [S.color, ...(m.id === 'flits' ? [CC.W] : [])] : cl(MUS_COLS[m.id] || 'W'))}<span>${m.n}</span>`;
+    const lr = (m.id === 'pro' || m.id === 'slim') && SP.track && learnPct(SP.track) >= 100;
+    b.innerHTML = `${swatch(m.id === 'puls' || m.id === 'flits' ? [S.color, ...(m.id === 'flits' ? [CC.W] : [])] : cl(MUS_COLS[m.id] || 'W'))}<span>${m.n}</span>${lr ? '<small class="lrn">geleerd</small>' : ''}`;
     b.onclick = () => { S.music = m.id; save(); renderMusic(); if (M.on) switchMusicNow(); };
     g.appendChild(b);
   }
@@ -835,6 +836,8 @@ function makeAnalyzer(ctx, an) {
       prevFlux[k] = f;
       if (k === 'low') pushOnset(t, Math.max(0, f - mean));
     }
+    if (ev.mid && !ev.low && !ev.high) { ev.word = true; if (t - (A.lastWord || -9) > 1.5) ev.line = true; A.lastWord = t; }
+    ev.sing = t - (A.lastWord || -9) < 0.7;
     for (let i = 0; i < N; i++) prev[i] = Math.pow(10, fdb[i] / 20);
     let rms = 0; for (let i = 0; i < td.length; i++) rms += td[i] * td[i]; rms = Math.sqrt(rms / td.length);
     A.peak = Math.max(rms, A.peak * 0.9993, 1e-4);
@@ -904,9 +907,20 @@ function makeAnalyzer(ctx, an) {
 
 // --- licht maken uit de analyse ---
 const LOOK = { base: [0, 200, 255], target: [0, 200, 255], hue: Math.random(), pulse: 0, white: 0, dropUntil: 0, pi: 0 };
+function vibe(A) { // sfeer 0 (droevig) .. 1 (vrolijk): uit het nummer, anders uit wat de microfoon hoort
+  const T = SP.track;
+  if (A?.kind === 'sp' && T?.mood != null) return moodAt(T, spPos(), A.part);
+  LOOK.vb = LOOK.vb ?? 0.55; const now = clamp(0.35 + (A?.env || 0.5) * 0.5 + (A?.bpm > 120 ? 0.1 : A?.bpm && A.bpm < 90 ? -0.12 : 0), 0, 1);
+  LOOK.vb += (now - LOOK.vb) * 0.002; return LOOK.vb;
+}
 function nextBase(big) {
   const pal = S.music === 'spotify' && SP.palette.length >= 2 ? SP.palette : null; // hoeskleuren alleen in die modus
   if (pal) { LOOK.pi = (LOOK.pi + 1) % pal.length; return pal[LOOK.pi]; }
+  if (S.music === 'slim') { // kleuren passen bij de sfeer
+    const md = vibe(M.A); LOOK.sh = (LOOK.sh || 0) + (big ? 0.37 : 0.13);
+    if (md < 0.4) return hsv(0.56 + Math.abs((LOOK.sh % 2) - 1) * 0.2, 0.88, 1); // droevig: blauw tot paars
+    if (md < 0.64) { LOOK.sb = LOOK.sb ?? Math.random(); return hsv((LOOK.sb + (Math.abs((LOOK.sh % 2) - 1) - 0.5) * 0.42 + 1) % 1, 1, 1); } // rustig: kleuren dicht bij elkaar
+  }
   LOOK.hue = (LOOK.hue + (big ? 0.381966 : 0.09 * (Math.random() < 0.5 ? -1 : 1)) + 1) % 1;
   return hsv(LOOK.hue, 1, 1);
 }
@@ -921,7 +935,7 @@ function songShow(A) { // eigen show per nummer: zelfde nummer = zelfde show
   let h = 2166136261; for (const ch of key) h = Math.imul(h ^ ch.charCodeAt(0), 16777619);
   const rnd = () => ((h = Math.imul(h ^ (h >>> 15), 2246822507) ^ Math.imul(h ^ (h >>> 13), 3266489909)) >>> 0) / 4294967296;
   const pick = (l, n) => l.map(v => [rnd(), v]).sort((a, b) => a[0] - b[0]).slice(0, n).map(x => x[1]);
-  SHOW.calm = pick(SHOW_ALL.calm, 3); SHOW.hype = pick(SHOW_ALL.hype, 6);
+  SHOW.calm = pick(SHOW_ALL.calm, 3); SHOW.hype = pick(SHOW_ALL.hype.filter(x => S.music !== 'slim' || (x !== 196 && x !== 212)), 6); LOOK.sb = rnd();
   LOOK.hue = rnd(); LOOK.fillEvery = [4, 8, 8, 16][Math.floor(rnd() * 4)];
 }
 function showEffect(id, A) {
@@ -930,7 +944,8 @@ function showEffect(id, A) {
 }
 function lightFrame(ev, t, dt, A) {
   if (S.music === 'pro') return proFrame(ev, t, dt, A);
-  if ((S.music === 'slim' || S.music === 'spotify') && V().melk) { // hele show: kleuren op de beat + bewegende lampeffecten
+  if (S.music === 'slim' && A.kind === 'sp' && SP.track?.choreo && SP.track.playing) return choreoFrame(ev, t, dt, A, SP.track, true); // geleerd: clubshow
+  if ((S.music === 'slim' || S.music === 'spotify') && V().melk && !(S.music === 'slim' && vibe(A) < 0.4)) { // hele show: kleuren op de beat + bewegende lampeffecten
     songShow(A);
     const L = LOOK, inDrop = t < L.dropUntil;
     if (ev.drop) { L.dropUntil = t + A.period * 32; L.dropBar = 0; L.fx = 0; L.white = 1; L.pulse = 1; L.target = nextBase(true); }
@@ -948,13 +963,33 @@ function lightFrame(ev, t, dt, A) {
   }
   return colorFrame(ev, t, dt, A);
 }
+function voxOut(ev, t, dt, A) { // laatste stap: zang-tint + wit + vaste felheid
+  const L = LOOK;
+  if (S.music === 'slim' || S.music === 'pro' || S.music === 'spotify') {
+    const [bh] = rgb2hsv(...L.base), sad = (SP.track?.mood ?? 0.55) < 0.4 && A.kind === 'sp';
+    if (ev.line) { L.vh = (bh + (sad ? 0.1 : 0.5) + (Math.random() - 0.5) * 0.06 + 1) % 1; L.va = 0.62; } // nieuwe zinsregel: tegenkleur zwelt op
+    else if (ev.word && L.vh != null) { L.va = Math.max(L.va || 0, 0.34); L.vw = -(L.vw || 0.03); L.vh = (L.vh + L.vw + 1) % 1; } // elk woord: kleine tik
+    L.va = (L.va || 0) * Math.exp(-dt / 0.32);
+    if (ev.sing) L.va = Math.max(L.va, 0.14); // tijdens zingen blijft er een vleugje van de zangkleur
+  } else L.va = 0;
+  let c = L.va > 0.01 && L.vh != null ? mix(L.base, hsv(L.vh, 0.9, 1), L.va) : L.base;
+  const mx = Math.max(...c); if (mx > 8) c = c.map(v => v * 255 / mx); // mengen van kleuren mag de lamp niet donkerder maken
+  L.dim = L.dim ?? 1; const wd = A.dim ?? 1;
+  L.dim = ev.drop ? 1 : L.dim + (wd - L.dim) * (1 - Math.exp(-dt / (wd < L.dim ? 0.35 : 0.15)));
+  return mix(c, [255, 255, 255], L.white).map(v => v * L.dim);
+}
 function colorFrame(ev, t, dt, A) {
   const L = LOOK, per = A.bpm ? A.period : 0.45, inDrop = t < L.dropUntil;
   if (ev.drop) { L.dropUntil = t + per * 32; L.white = 1; L.pulse = 1; L.target = nextBase(true); log('DROP'); }
   switch (S.music) {
     case 'slim': case 'spotify':
-      if (ev.beat) { L.pulse = 1; if (ev.bar || inDrop) L.target = nextBase(true); else if (A.beatN % 2 === 0) L.target = nextBase(false); }
-      if (inDrop && ev.mid) L.white = Math.max(L.white, 0.55);
+      if (ev.beat) { // tempo van wisselen past bij de sfeer
+        L.pulse = 1; const md = vibe(A);
+        if (md < 0.4) { if (ev.bar) L.target = nextBase(false); }
+        else if (md > 0.64) { if (ev.bar || inDrop || A.beatN % 2 === 0) L.target = nextBase(ev.bar || inDrop); else L.target = nextBase(false); }
+        else if (ev.bar || inDrop) L.target = nextBase(true); else if (A.beatN % 2 === 0) L.target = nextBase(false);
+      }
+      // geen witte flitsen midden in de drop: felheid blijft gelijk
       if (ev.quiet) { L.hue = (L.hue + dt * 0.03) % 1; L.target = SP.palette.length ? L.target : hsv(L.hue, 1, 1); }
       break;
     case 'kleur': if (ev.beat) { L.pulse = 1; L.target = nextBase(true); } break;
@@ -966,9 +1001,7 @@ function colorFrame(ev, t, dt, A) {
   L.pulse *= Math.exp(-dt / (per * (inDrop ? 0.22 : 0.38)));
   L.white *= Math.exp(-dt / 0.09);
   // vaste felheid (balk); alleen bij in-/uitfaden en vlak voor een drop anders
-  L.dim = L.dim ?? 1; const want = A.dim ?? 1;
-  L.dim = ev.drop ? 1 : L.dim + (want - L.dim) * (1 - Math.exp(-dt / (want < L.dim ? 0.35 : 0.15)));
-  return mix(L.base, [255, 255, 255], L.white).map(v => v * L.dim);
+  return voxOut(ev, t, dt, A);
 }
 
 
@@ -1087,9 +1120,7 @@ function proFrame(ev, t, dt, A) {
   const snap = rate === 'drift' ? 1 - Math.exp(-dt / 0.6) : ev.beat ? (sc.sad ? 0.5 : 0.85) : 1 - Math.exp(-dt / (sc.sad ? 0.5 : 0.25));
   L.base = mix(L.base, L.target, snap);
   L.pulse *= Math.exp(-dt / (per * 0.38)); L.white *= Math.exp(-dt / (sc.sad ? 0.25 : 0.09));
-  L.dim = L.dim ?? 1; const wd = A.dim ?? 1;
-  L.dim = ev.drop ? 1 : L.dim + (wd - L.dim) * (1 - Math.exp(-dt / (wd < L.dim ? 0.35 : 0.15)));
-  return mix(L.base, [255, 255, 255], L.white).map(v => v * L.dim);
+  return voxOut(ev, t, dt, A);
 }
 
 function bgOn(on) { if (NATIVE) capPlug('Preferences')?.set({ key: 'showOn', value: on ? '1' : '0' }).catch(() => {}); } // show laten doorlopen op de achtergrond
@@ -1098,7 +1129,7 @@ function bgOn(on) { if (NATIVE) capPlug('Preferences')?.set({ key: 'showOn', val
 // zoals een lichtontwerper: per frase van 8 maten een look, opbouw die steeds sneller gaat,
 // 1 tel zwart vlak voor de drop, op de drop een witte klap, daarna kleur-hits en lampeffecten om en om
 function makeChoreo(T) {
-  if (!T?.map || !T.bpm || !T.dur || !(learnPct(T) >= 90 || T.bzGrid)) return null;
+  if (!T?.map || !T.bpm || !T.dur || !(learnPct(T) >= 100 || T.bzGrid)) return null;
   const per = 60 / T.bpm, dur = T.dur / 1000;
   const nB = T.beats ? T.beats.length : Math.floor((dur - (T.phase || 0)) / per);
   const bt = i => T.beats ? T.beats[Math.min(i, nB - 1)] : (T.phase || 0) + i * per;
@@ -1149,7 +1180,7 @@ function makeChoreo(T) {
   log('clubshow', T.name || T.id, out.map(x => x.look + '@' + Math.round(bt(x.b0))).join(' '));
   return out;
 }
-function choreoFrame(ev, t, dt, A, T) {
+function choreoFrame(ev, t, dt, A, T, soft) { // soft (Slim): geen witte flitsen, alleen op de drop
   const C = T.choreo, L = LOOK, i = Math.max(0, A.beatN || 0);
   if (PRO.cc !== C) { PRO.cc = C; PRO.ci = 0; PRO.cueAt = null; }
   if (!C[PRO.ci] || C[PRO.ci].b0 > i || C[PRO.ci].b1 <= i) PRO.ci = Math.max(0, C.findIndex(x => x.b0 <= i && x.b1 > i));
@@ -1158,23 +1189,23 @@ function choreoFrame(ev, t, dt, A, T) {
   const k = i - c.b0, per = A.period || 0.5, frac = clamp((t - (PRO.lastBeatT ?? t)) / per, 0, 0.999), pal = c.pal, n = pal.length;
   const col = j => hsv(pal[((j % n) + n) % n], 1, 1), newCue = PRO.cueAt !== c; if (newCue) PRO.cueAt = c;
   // lampeffect
-  if (c.look === 'fx' && c.fx) { if (L.fx !== c.fx && (ev.beat || newCue)) { songShow(A); showEffect(c.fx, A); } return null; }
+  if (c.look === 'fx' && c.fx && !(soft && (c.fx === 196 || c.fx === 212))) { if (L.fx !== c.fx && (ev.beat || newCue)) { songShow(A); showEffect(c.fx, A); } return null; }
   if (L.fx) { if (!ev.beat && !newCue) return null; if (simCur) simStop(); L.fx = 0; }
   let snapT = 0.12;
   switch (c.look) {
     case 'wash': { const u = (k + frac) / 8, j = Math.floor(u), f = u - j; L.target = mix(col(j), col(j + 1), f * f * (3 - 2 * f)); snapT = 0.4; break; }
     case 'pulse': if (ev.bar || newCue) L.target = col(Math.floor(k / 4)); break;
     case 'pulse2': if ((ev.beat && k % 2 === 0) || newCue) L.target = col(k >> 1); break;
-    case 'chase': if (ev.beat || newCue) { L.target = col(k); if (c.acc && k % 2 === 1) L.white = Math.max(L.white, 0.55); } break;
-    case 'blind': if (ev.beat || newCue) { L.target = col(k); L.white = 1; } break;
-    case 'hits': if (ev.beat || newCue) { L.target = col(k); if (c.acc && k % 2 === 1) L.white = Math.max(L.white, 0.5); } break;
-    case 'bloom': if (ev.bar || newCue) { L.target = col(k >> 2); L.white = Math.max(L.white, 0.25); } snapT = 0.3; break;
+    case 'chase': if (ev.beat || newCue) { L.target = col(k); if (c.acc && !soft && k % 2 === 1) L.white = Math.max(L.white, 0.55); } break;
+    case 'blind': if (ev.beat || newCue) { L.target = col(k); if (!soft) L.white = 1; } break;
+    case 'fx': case 'hits': if (ev.beat || newCue) { L.target = col(k); if (c.acc && !soft && k % 2 === 1) L.white = Math.max(L.white, 0.5); } break;
+    case 'bloom': if (ev.bar || newCue) { L.target = col(k >> 2); if (!soft) L.white = Math.max(L.white, 0.25); } snapT = 0.3; break;
     case 'build': {
       const left = c.b1 - i, len = c.b1 - c.b0;
       if (c.black && left === 1) { L.base = [0, 0, 0]; L.target = col(1); return [0, 0, 0]; } // 1 tel zwart voor de drop
       const step = left > len / 2 ? 2 : left > 4 ? 1 : 0.5; // steeds sneller: halve maat -> tel -> halve tel
       const q = Math.floor((k + frac) / step);
-      if (q !== PRO.bq || newCue) { PRO.bq = q; L.target = col(q); if (left <= 4) L.white = Math.max(L.white, 0.35); }
+      if (q !== PRO.bq || newCue) { PRO.bq = q; L.target = col(q); if (left <= 4 && !soft) L.white = Math.max(L.white, 0.35); }
       break;
     }
   }
@@ -1182,9 +1213,7 @@ function choreoFrame(ev, t, dt, A, T) {
   const smooth = c.look === 'wash' || c.look === 'bloom';
   L.base = mix(L.base, L.target, smooth ? 1 - Math.exp(-dt / snapT) : ev.beat || newCue ? 0.9 : 1 - Math.exp(-dt / snapT));
   L.white *= Math.exp(-dt / 0.09);
-  L.dim = L.dim ?? 1; const wd = A.dim ?? 1;
-  L.dim = ev.drop ? 1 : L.dim + (wd - L.dim) * (1 - Math.exp(-dt / (wd < L.dim ? 0.35 : 0.15)));
-  return mix(L.base, [255, 255, 255], L.white).map(v => v * L.dim);
+  return voxOut(ev, t, dt, A);
 }
 
 async function startMusic() {
@@ -1294,6 +1323,15 @@ function spotifyAnalyzer() { // zelfde info als de microfoon, maar uit Spotify: 
       }
       A.lastIdx = idx;
     }
+    if (T.vox) { // zang: nieuwe regel / woord / bezig met zingen
+      const V = T.vox, nv = now - LAT * 0.5;
+      if (A.vT == null || nv < A.vT - 0.5 || nv - A.vT > 3) { A.li = V.lines.findIndex(x => x.t > nv); A.wi = V.words.findIndex(x => x > nv); if (A.li < 0) A.li = V.lines.length; if (A.wi < 0) A.wi = V.words.length; }
+      else {
+        while (A.li < V.lines.length && V.lines[A.li].t <= nv) { ev.line = true; A.li++; }
+        while (A.wi < V.words.length && V.words[A.wi] <= nv) { ev.word = true; A.wi++; }
+      }
+      A.vT = nv; const cur = V.lines[A.li - 1]; ev.sing = !!cur && nv < cur.end;
+    }
     const bar = Math.floor(idx / 4), k = T.map ? (A.sec || secAt(T.map, spPos())).k : bar < 8 ? 'intro' : '';
     A.part = k;
     ev.quiet = k === 'intro' || k === 'outro' || k === 'break';
@@ -1364,10 +1402,11 @@ function learnNote() { // waarom het percentage (niet) stijgt
   if (st === 'on' && SP.track?.playing) return ' · leert';
   return '';
 }
-function showLabel(T) { return T.choreo ? 'Clubshow' : !T.map ? 'Opbouw zoeken' : !T.bpm ? 'Tempo zoeken' : 'Clubshow vanaf 90%'; }
+function showLabel(T) { return T.choreo ? 'Clubshow' : !T.map ? 'Opbouw zoeken' : !T.bpm ? 'Tempo zoeken' : 'Clubshow bij 100%'; }
 function pctTick() { const now = performance.now(); if (now - (M.pctT || 0) < 1000) return; M.pctT = now; const el = $('#spPct'); if (el && SP.track) el.textContent = 'Geleerd ' + learnPct(SP.track) + '%' + (M.on && M.A?.kind === 'sp' ? learnNote() : '');
   const T = SP.track, pp = $('#spPart'), sl = $('#spShow');
-  if (!T.choreo && !T.mix90 && T.map && T.bpm && learnPct(T) >= 90) { T.mix90 = 1; songMix(T); } // net 90% gehaald: show meteen maken
+  if (!T.choreo && !T.mix90 && T.map && T.bpm && learnPct(T) >= 100) { T.mix90 = 1; songMix(T); }
+  const lr = learnPct(T) >= 100; if (lr !== M.lrShown) { M.lrShown = lr; renderMusic(); } // net 90% gehaald: show meteen maken
   if (sl) sl.textContent = showLabel(T);
   if (pp) { const k = T.map ? secAt(T.map, spPos()).k : ''; pp.textContent = k ? 'Nu: ' + PART_NL[k] : ''; pp.style.display = k ? '' : 'none'; } }
 document.addEventListener('visibilitychange', () => { if (document.hidden && LEARN.id) learnSave(true); });
@@ -1480,7 +1519,7 @@ function songMix(T) { // alle bronnen samen: wat het nauwkeurigst is gaat voor, 
   T.energy = pr ? profEnergy(pr) : null;
   T.fade = songFades(T);
   T.mood = songMood(T);
-  T.choreo = makeChoreo(T);
+  T.choreo = makeChoreo(T); M.lrShown = null; renderMusic();
   T.src = [T.beats ? 'Beats' : T.bpm ? 'Tempo' : '', T.lyrMap ? 'Tekst' : '', T.key ? (T.key.minor ? 'Mineur' : 'Majeur') : ''].filter(Boolean);
   renderSpotify();
 }
@@ -1555,13 +1594,11 @@ function learnCommit(upTo) { // bevestigde metingen echt opslaan
   L.pend = keep;
 }
 function learnDrop(why) { if (LEARN.pend?.length) { log('leren: laatste seconden weggegooid', why); LEARN.pend = []; } }
-function learnPct(T) { // hoeveel van dit nummer is geleerd (100 = hele nummer + exact raster)
+function learnPct(T) { // hoeveel van dit nummer is geleerd: 90% gehoord = helemaal geleerd (100)
   if (!T?.dur) return 0;
   const n = Math.ceil(T.dur / 500), old = T.prof?.e, cur = LEARN.id === T.id ? LEARN.e : null;
   let c = 0; for (let i = 0; i < n; i++) if ((cur && cur[i]) || (old && old[i] && old[i] !== '.')) c++;
-  let pct = Math.min(100, Math.round(c / n / 0.97 * 100));
-  if (!(T.prof?.fit?.r >= 0.5) && !T.bzGrid) pct = Math.min(pct, 95);
-  return pct;
+  return Math.min(100, Math.floor(c / n / 0.9 * 100));
 }
 function learnSave(keep) { // keep: tussentijds opslaan en doorgaan met leren
   const L = LEARN, id = L.id; if (!id || !L.e) return; learnCommit(keep ? performance.now() - 2500 : Infinity); if (!keep) L.id = null;
@@ -1681,8 +1718,22 @@ async function songMap(T, it) {
   if (SP.track !== T) return;
   T.lyrMap = buildMap(d?.syncedLyrics || '', (it.duration_ms || 0) / 1000);
   T.lyr = lyricMood(d?.syncedLyrics || '', d?.plainLyrics || '');
+  T.vox = buildVox(d?.syncedLyrics || '', (it.duration_ms || 0) / 1000);
   songMix(T);
   log('opbouw', it.name, T.map ? T.map.map(x => x.k + '@' + Math.round(x.t)).join(' ') : 'onbekend');
+}
+function buildVox(lrc, dur) { // wanneer er gezongen wordt: begin van elke regel + geschatte woorden
+  const L = [];
+  for (const ln of lrc.split('\n')) { const m = ln.match(/^\[(\d+):(\d+(?:\.\d+)?)\]\s*(.*)$/); if (m) L.push({ t: +m[1] * 60 + +m[2], x: m[3].trim() }); }
+  const lines = [], words = [];
+  for (let i = 0; i < L.length; i++) {
+    const l = L[i]; if (!l.x) continue;
+    const nx = L[i + 1]?.t ?? dur, n = l.x.split(/\s+/).filter(Boolean).length;
+    const end = Math.min(nx - 0.1, l.t + Math.max(1.2, n * 0.42)); // zangers zingen ~2-3 woorden per seconde
+    lines.push({ t: l.t, end });
+    for (let w = 1; w < n; w++) words.push(l.t + (end - l.t) * w / n);
+  }
+  return lines.length ? { lines, words } : null;
 }
 function buildMap(lrc, dur) {
   const L = [];
