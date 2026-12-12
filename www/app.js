@@ -918,8 +918,9 @@ function nextBase(big) {
   if (pal) { LOOK.pi = (LOOK.pi + 1) % pal.length; return pal[LOOK.pi]; }
   if (S.music === 'slim') { // kleuren passen bij de sfeer
     const md = vibe(M.A); LOOK.sh = (LOOK.sh || 0) + (big ? 0.37 : 0.13);
-    if (md < 0.4) return hsv(0.56 + Math.abs((LOOK.sh % 2) - 1) * 0.2, 0.88, 1); // droevig: blauw tot paars
-    if (md < 0.64) { LOOK.sb = LOOK.sb ?? Math.random(); return hsv((LOOK.sb + (Math.abs((LOOK.sh % 2) - 1) - 0.5) * 0.42 + 1) % 1, 1, 1); } // rustig: kleuren dicht bij elkaar
+    const st = M.A?.part === 'intro' || M.A?.part === 'break' || M.A?.part === 'outro' ? 0.75 : 1; // rustige stukken: zachtere tint
+    if (md < 0.4) return hsv(0.56 + Math.abs((LOOK.sh % 2) - 1) * 0.2, 0.88 * st, 1); // droevig: blauw tot paars
+    if (md < 0.64) { LOOK.sb = LOOK.sb ?? Math.random(); return hsv((LOOK.sb + (Math.abs((LOOK.sh % 2) - 1) - 0.5) * 0.42 + 1) % 1, st, 1); } // rustig: kleuren dicht bij elkaar
   }
   LOOK.hue = (LOOK.hue + (big ? 0.381966 : 0.09 * (Math.random() < 0.5 ? -1 : 1)) + 1) % 1;
   return hsv(LOOK.hue, 1, 1);
@@ -936,7 +937,25 @@ function songShow(A) { // eigen show per nummer: zelfde nummer = zelfde show
   const rnd = () => ((h = Math.imul(h ^ (h >>> 15), 2246822507) ^ Math.imul(h ^ (h >>> 13), 3266489909)) >>> 0) / 4294967296;
   const pick = (l, n) => l.map(v => [rnd(), v]).sort((a, b) => a[0] - b[0]).slice(0, n).map(x => x[1]);
   SHOW.calm = pick(SHOW_ALL.calm, 3); SHOW.hype = pick(SHOW_ALL.hype.filter(x => S.music !== 'slim' || (x !== 196 && x !== 212)), 6); LOOK.sb = rnd();
+  const md = SP.track?.mood ?? 0.55, hs = md < 0.4 ? [0.56, 0.66, 0.76] : md < 0.64 ? [LOOK.sb, (LOOK.sb + 0.12) % 1, (LOOK.sb + 0.88) % 1] : null;
+  if (hs) { const tf = themeFx(hs, S.music === 'slim'); if (tf.length >= 2) { SHOW.hype = pick(tf, Math.min(6, tf.length)); SHOW.calm = tf.filter(id => window.MELK_FX.Water.some(x => x[0] === id) || window.MELK_FX.Flow.some(x => x[0] === id)).slice(0, 3); if (!SHOW.calm.length) SHOW.calm = SHOW.hype.slice(0, 2); } }
   LOOK.hue = rnd(); LOOK.fillEvery = [4, 8, 8, 16][Math.floor(rnd() * 4)];
+}
+
+// lampeffecten kiezen die bij de kleuren van het nummer passen (i.p.v. altijd regenboog)
+const LETTER_H = { R: 0, O: 0.07, Y: 0.13, G: 0.33, C: 0.52, B: 0.67, P: 0.78 };
+function themeFx(hues, soft) {
+  if (!V().melk || !window.MELK_FX || !hues?.length) return [];
+  const out = [], hd = (a, b) => { const d = Math.abs(a - b) % 1; return Math.min(d, 1 - d); };
+  for (const cat of ['Water', 'Flow', 'Tail', 'Curtain', 'Basic', 'Run', 'RunBack']) for (const [id, name] of window.MELK_FX[cat] || []) {
+    if (/7-Color|6-Color|Auto|Magic|Strobe|Energy|Marquee/.test(name)) continue;
+    if (soft && /Jump|Running|Run Back|Race/.test(name)) continue; // zacht: geen effecten met donkere gaten of harde sprongen
+    const cols = simColors(name).split('').filter(c => c !== 'W');
+    if (!cols.length || cols.includes('K')) continue;
+    if (!cols.every(c => hues.some(h => hd(LETTER_H[c], h) <= 0.085))) continue;
+    out.push({ id, sc: new Set(cols).size + (/Water|Flow|Wave|Tail/.test(name) ? 0.5 : 0) });
+  }
+  return out.sort((a, b) => b.sc - a.sc).map(x => x.id);
 }
 function showEffect(id, A) {
   const spd = A.bpm ? clamp(Math.round((A.bpm - 60) / 1.2 + 20), 20, 100) : 70;
@@ -1153,7 +1172,8 @@ function makeChoreo(T) {
   secs.forEach((sc, si) => {
     const add = (b0, b1, look, pal, o = {}) => { if (b1 > b0) cues.push({ b0, b1, look, pal, k: sc.k, si, ...o }); };
     if (sc.k === 'drop') {
-      const d = drops++, sfx = fxL.length ? [fxL[(d * 2) % fxL.length], fxL[(d * 2 + 1) % fxL.length]] : [];
+      const tf = themeFx([...P.drop, ...P.chorus]), pool = tf.length >= 2 ? tf.slice(0, 8).sort(() => r() - 0.5) : fxL;
+      const d = drops++, sfx = pool.length ? [pool[(d * 2) % pool.length], pool[(d * 2 + 1) % pool.length]] : [];
       add(sc.b0, Math.min(sc.b1, sc.b0 + 4), sad ? 'bloom' : 'blind', P.drop);
       for (let b = sc.b0 + 4, n = 0; b < sc.b1; b += 16, n++) add(b, Math.min(sc.b1, b + 16), sad ? 'bloom' : sfx.length && n % 2 ? 'fx' : 'hits', P.drop, { fx: sfx[(n >> 1) % 2], acc: !sad });
     } else {
@@ -1187,7 +1207,8 @@ function choreoFrame(ev, t, dt, A, T, soft) { // soft (Slim): geen witte flitsen
   const c = C[PRO.ci]; if (!c) return null;
   if (ev.beat) PRO.lastBeatT = t;
   const k = i - c.b0, per = A.period || 0.5, frac = clamp((t - (PRO.lastBeatT ?? t)) / per, 0, 0.999), pal = c.pal, n = pal.length;
-  const col = j => hsv(pal[((j % n) + n) % n], 1, 1), newCue = PRO.cueAt !== c; if (newCue) PRO.cueAt = c;
+  const sat = c.look === 'wash' ? 0.72 : c.look === 'pulse' && c.k === 'verse' ? 0.9 : 1;
+  const col = j => hsv(pal[((j % n) + n) % n], sat, 1), newCue = PRO.cueAt !== c; if (newCue) PRO.cueAt = c;
   // lampeffect
   if (c.look === 'fx' && c.fx && !(soft && (c.fx === 196 || c.fx === 212))) { if (L.fx !== c.fx && (ev.beat || newCue)) { songShow(A); showEffect(c.fx, A); } return null; }
   if (L.fx) { if (!ev.beat && !newCue) return null; if (simCur) simStop(); L.fx = 0; }
