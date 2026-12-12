@@ -939,7 +939,10 @@ function songShow(A) { // eigen show per nummer: zelfde nummer = zelfde show
   const pick = (l, n) => l.map(v => [rnd(), v]).sort((a, b) => a[0] - b[0]).slice(0, n).map(x => x[1]);
   SHOW.calm = pick(SHOW_ALL.calm, 3); SHOW.hype = pick(SHOW_ALL.hype.filter(x => S.music !== 'slim' || (x !== 196 && x !== 212)), 6); LOOK.sb = rnd();
   const md = SP.track?.mood ?? 0.55, hs = md < 0.4 ? [0.56, 0.66, 0.76] : md < 0.64 ? [LOOK.sb, (LOOK.sb + 0.12) % 1, (LOOK.sb + 0.88) % 1] : null;
-  if (hs) { const tf = themeFx(hs, S.music === 'slim'); if (tf.length >= 2) { SHOW.hype = pick(tf, Math.min(6, tf.length)); SHOW.calm = tf.filter(id => window.MELK_FX.Water.some(x => x[0] === id) || window.MELK_FX.Flow.some(x => x[0] === id)).slice(0, 3); if (!SHOW.calm.length) SHOW.calm = SHOW.hype.slice(0, 2); } }
+  const extra = [79, 80, 81, 82, 85, 86, 87, 88, 183, 184, 185, 194, 195, 105, 106, 107, 108, 59, 60, 61, 62, 41, 42, 43, 44, 5, 6, 7, 8, 197, 198];
+  SHOW.many = pick([...SHOW_ALL.hype.filter(x => x !== 212), ...extra, ...themeFx([LOOK.sb, (LOOK.sb + 0.33) % 1, (LOOK.sb + 0.66) % 1])], 16);
+  SHOW.calmMany = pick([...SHOW_ALL.calm, 41, 42, 43, 44, 45, 47, 49, 51, 53, 200, 201, 202, 203, 204], 6);
+  if (hs) { const tf = themeFx(hs, S.music === 'slim'); if (tf.length >= 4) SHOW.many = pick([...tf, ...tf, ...SHOW.many], 16); if (tf.length >= 2) { SHOW.hype = pick(tf, Math.min(6, tf.length)); SHOW.calm = tf.filter(id => window.MELK_FX.Water.some(x => x[0] === id) || window.MELK_FX.Flow.some(x => x[0] === id)).slice(0, 3); if (!SHOW.calm.length) SHOW.calm = SHOW.hype.slice(0, 2); } }
   LOOK.hue = rnd(); LOOK.fillEvery = [4, 8, 8, 16][Math.floor(rnd() * 4)];
 }
 
@@ -958,8 +961,8 @@ function themeFx(hues, soft) {
   }
   return out.sort((a, b) => b.sc - a.sc).map(x => x.id);
 }
-function showEffect(id, A) {
-  const spd = A.bpm ? clamp(Math.round((A.bpm - 60) / 1.2 + 20), 20, 100) : 70;
+function showEffect(id, A, boost = 0) {
+  const spd = clamp((A.bpm ? Math.round((A.bpm - 60) / 1.2 + 20) : 70) + boost, 15, 100);
   send(V().effect(id)); send(V().speed(spd)); LOOK.fx = id; const fi = fxInfo(id); simStart(fi.name, fi.cat);
 }
 function lightFrame(ev, t, dt, A) {
@@ -972,12 +975,17 @@ function lightFrame(ev, t, dt, A) {
     const L = LOOK, inDrop = t < L.dropUntil;
     if (ev.drop) { L.dropUntil = t + A.period * 32; L.dropBar = 0; L.fx = 0; L.white = 1; L.pulse = 1; L.target = nextBase(true); }
     if (ev.bar) L.barN = (L.barN || 0) + 1;
-    let want = 0; // 0 = kleuren, anders een lampeffect
-    if (inDrop) { if (ev.bar) L.dropBar++; if (L.dropBar >= 2) want = S.showLampMic && V().mic && (L.dropBar >> 1) % 2 ? 'mic' : SHOW.hype[(L.dropBar >> 1) % SHOW.hype.length]; }
-    else if (ev.quiet) want = L.calmFx || (L.calmFx = SHOW.calm[Math.floor(Math.random() * SHOW.calm.length)]);
-    else if (L.barN % (L.fillEvery || 8) === (L.fillEvery || 8) - 1) want = SHOW.hype[Math.floor(L.barN / (L.fillEvery || 8)) % SHOW.hype.length]; // elke 8 maten een bewegende maat
+    let want = 0, boost = 0; // 0 = kleuren, anders een lampeffect
+    const many = (S.music === 'slim' && SHOW.many?.length) ? SHOW.many : SHOW.hype, b = L.barN || 0;
+    if (inDrop) { // drop: elke maat een ander effect, elke 4e maat harde kleur-hits
+      if (ev.bar) L.dropBar++;
+      if (L.dropBar >= 1 && L.dropBar % 4 !== 0) { want = S.showLampMic && V().mic && L.dropBar % 8 === 7 ? 'mic' : many[(L.dropBar + b) % many.length]; boost = 15; }
+    } else if (ev.quiet) { want = (SHOW.calmMany || SHOW.calm)[Math.floor(b / 4) % (SHOW.calmMany || SHOW.calm).length]; boost = -12; } // rustig: elke 4 maten een ander rustig effect
+    else if (S.music === 'slim' && A.part === 'chorus') { if (b % 2 === 1) { want = many[(b >> 1) % many.length]; boost = 8; } } // refrein: maat kleur, maat effect
+    else if (S.music === 'slim') { if (b % 4 >= 2) want = many[(b >> 1) % many.length]; } // couplet: 2 maten kleur, 2 maten effect
+    else if (b % (L.fillEvery || 8) === (L.fillEvery || 8) - 1) want = SHOW.hype[Math.floor(b / (L.fillEvery || 8)) % SHOW.hype.length];
     if (!ev.quiet) L.calmFx = 0;
-    if (want) { if (L.fx !== want && (ev.beat || ev.quiet || !L.fx)) { if (L.fx === 'mic') send(V().mic(false)); if (want === 'mic') { L.fx = 'mic'; L.micN = ((L.micN || 0) + 1) % MIC_STYLES.length; lampMicOn(L.micN); simStart('7-Color Strobe', 'Basic'); } else showEffect(want, A); } return null; }
+    if (want) { if (L.fx !== want && (ev.bar || ev.drop || !L.fx || (ev.quiet && ev.beat))) { if (L.fx === 'mic') send(V().mic(false)); if (want === 'mic') { L.fx = 'mic'; L.micN = ((L.micN || 0) + 1) % MIC_STYLES.length; lampMicOn(L.micN); simStart('7-Color Strobe', 'Basic'); } else showEffect(want, A, boost); } return null; }
     if (L.fx && !ev.beat) return null; // wacht met terugschakelen tot de volgende beat
     if (L.fx && simCur) simStop();
     if (L.fx === 'mic') send(V().mic(false));
