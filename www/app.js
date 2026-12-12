@@ -649,7 +649,7 @@ function renderStyles() {
 const swatch = cols => `<i class="swc" style="background:${cols.length > 1 ? `linear-gradient(135deg,${cols.map(c => `rgb(${c})`).join(',')})` : `rgb(${cols[0]})`}"></i>`;
 const fxCols = (name, cat) => (cat === 'Scenes' ? (SCENE_PAL[name] || 'RGB') : simColors(name)).split('').map(c => CC[c]).filter(c => c.some(v => v));
 const APP_COLS = { regenboog: 'RYGCBP', ademen: 'C', vuur: 'ROY', oceaan: 'BC', zonsop: 'POY', politie: 'RB', strobo: 'WK', disco: 'RGBP', kerst: 'RG', party: 'PYC', kaars: 'OY', liefde: 'RP' };
-const MUS_COLS = { pro: 'BPRYC', slim: 'RYGCBP', kleur: 'RGB', puls: 'C', regenboog: 'RYGCBP', flits: 'WC', spotify: 'GC' };
+const MUS_COLS = { gek: 'WRWBW', pro: 'BPRYC', slim: 'RYGCBP', kleur: 'RGB', puls: 'C', regenboog: 'RYGCBP', flits: 'WC', spotify: 'GC' };
 const cl = str => str.split('').map(c => CC[c] || CC.W);
 // ---------- effecten in de lamp ----------
 // ---------- effecten in de lamp ----------
@@ -775,6 +775,7 @@ $('#btnNewMode').onclick = () => editMode(null);
 
 // ---------- muziekmodus (beat + tempo + drops) ----------
 const MUSIC = [
+  { id: 'gek', i: '', n: 'Gek (hardstyle)' },
   { id: 'pro', i: '', n: 'Pro' },
   { id: 'slim', i: '🧠', n: 'Slim' },
   { id: 'kleur', i: '🎨', n: 'Nieuwe kleur per beat' },
@@ -963,8 +964,10 @@ function showEffect(id, A) {
 }
 function lightFrame(ev, t, dt, A) {
   if (S.music === 'pro') return proFrame(ev, t, dt, A);
+  if (S.music === 'gek') return gekFrame(ev, t, dt, A);
   if (S.music === 'slim' && A.kind === 'sp' && SP.track?.choreo && SP.track.playing) return choreoFrame(ev, t, dt, A, SP.track, true); // geleerd: clubshow
-  if ((S.music === 'slim' || S.music === 'spotify') && V().melk && !(S.music === 'slim' && vibe(A) < 0.4)) { // hele show: kleuren op de beat + bewegende lampeffecten
+  if (S.music === 'slim' && LOOK.fx && (vibe(A) < 0.4 || beatsToDrop(A) <= 16) && (ev.beat || ev.quiet)) { if (LOOK.fx === 'mic') send(V().mic(false)); if (simCur) simStop(); LOOK.fx = 0; LOOK.calmFx = 0; }
+  if ((S.music === 'slim' || S.music === 'spotify') && V().melk && !(S.music === 'slim' && (vibe(A) < 0.4 || beatsToDrop(A) <= 16))) { // hele show: kleuren op de beat + bewegende lampeffecten
     songShow(A);
     const L = LOOK, inDrop = t < L.dropUntil;
     if (ev.drop) { L.dropUntil = t + A.period * 32; L.dropBar = 0; L.fx = 0; L.white = 1; L.pulse = 1; L.target = nextBase(true); }
@@ -1002,7 +1005,19 @@ function colorFrame(ev, t, dt, A) {
   if (ev.drop) { L.dropUntil = t + per * 32; L.white = 1; L.pulse = 1; L.target = nextBase(true); log('DROP'); }
   switch (S.music) {
     case 'slim': case 'spotify':
-      if (ev.beat) { // tempo van wisselen past bij de sfeer
+      const left = beatsToDrop(A), md0 = vibe(A);
+      if (ev.beat) { L.sbt = t; L.soff = false; L.srk = -1; }
+      const sph = L.sbt != null ? (t - L.sbt) / per : 0;
+      if (left <= 16 && left > 0 && md0 >= 0.4) { // opbouw: kleur-roll die steeds sneller gaat, laatste halve tel zwart
+        if (left <= 0.5) { L.base = [0, 0, 0]; L.target = nextBase(true); return [0, 0, 0]; }
+        const div = Math.min(Math.max(1, Math.floor(7 * per)), left <= 4 ? 4 : left <= 8 ? 2 : 1), k = Math.floor(sph * div);
+        if (k !== L.srk) { L.srk = k; L.target = nextBase(k % 2 === 0); L.base = L.target; L.force = true; }
+        return voxOut(ev, t, dt, A);
+      }
+      const wild = (inDrop || A.part === 'drop' || A.part === 'chorus') && md0 >= 0.4;
+      if (wild && !L.soff && sph >= 0.5 && L.sbt != null) { L.soff = true; const [h] = rgb2hsv(...L.target); L.target = hsv((h + 0.5) % 1, 1, 1); L.base = L.target; L.force = true; } // offbeat: tegenkleur-flick
+      if (ev.beat && wild) { L.pulse = 1; L.target = nextBase(true); L.base = L.target; } // drop/refrein: elke tel een harde nieuwe kleur
+      else if (ev.beat) { // tempo van wisselen past bij de sfeer
         L.pulse = 1; const md = vibe(A);
         if (md < 0.4) { if (ev.bar) L.target = nextBase(false); }
         else if (md > 0.64) { if (ev.bar || inDrop || A.beatN % 2 === 0) L.target = nextBase(ev.bar || inDrop); else L.target = nextBase(false); }
@@ -1237,6 +1252,61 @@ function choreoFrame(ev, t, dt, A, T, soft) { // soft (Slim): geen witte flitsen
   return voxOut(ev, t, dt, A);
 }
 
+
+// ---------- Gek: hardstyle-show, alles op de kick, offbeat, zang en strobe-rolls ----------
+const GEK = {};
+function beatsToDrop(A) { // tellen tot de volgende drop/refrein (alleen Spotify kent de opbouw vooraf)
+  const T = A.kind === 'sp' ? SP.track : null; if (!T?.map) return 99;
+  const per = A.bpm ? A.period : 0.5, pos = spPos() + LAT, nx = T.map.find(x => x.t > pos && (x.k === 'drop' || x.k === 'chorus')), pv = T.map.filter(x => x.t <= pos).pop();
+  return nx && pv && pv.k !== nx.k && pv.k !== 'drop' ? (nx.t - pos) / per : 99;
+}
+function gekFrame(ev, t, dt, A) {
+  const L = LOOK, G = GEK, T = A.kind === 'sp' ? SP.track : null, per = A.bpm ? A.period : 0.47;
+  const part = A.part || (t < L.dropUntil ? 'drop' : ev.quiet ? 'break' : 'verse');
+  const maxDiv = Math.max(1, Math.floor(7 * per)); // strobe nooit sneller dan ~7 flitsen per seconde
+  if (G.h == null) { G.h = Math.random(); G.w = 0; }
+  if (L.fx && (ev.beat || ev.drop) && !(G.fxUntil > t)) { if (simCur) simStop(); L.fx = 0; }
+  // hoeveel tellen tot de volgende drop/refrein (Spotify kent de opbouw vooraf)
+  const left = beatsToDrop(A);
+  if (ev.beat) { G.bt = t; G.offDone = false; G.n = (G.n || 0) + 1; G.rk = -1; }
+  const ph = G.bt != null ? (t - G.bt) / per : 0;
+  const hard = part === 'drop' || part === 'chorus', calm = part === 'intro' || part === 'break' || part === 'outro';
+  let black = false;
+  if (ev.drop) { // de drop: zwart -> witte explosie, nieuwe kleur, 1 maat lamp-strobe
+    L.dropUntil = t + per * 32; G.w = 1; G.h = (G.h + 0.5) % 1; L.force = true;
+    if (V().melk) { send(V().effect(196)); send(V().speed(100)); L.fx = 196; G.fxUntil = t + per * 4; simStart('7-Color Strobe', 'Basic'); return null; }
+  }
+  if (L.fx) return null;
+  if (left <= 16 && left > 0) { // opbouw: strobe-roll die steeds sneller gaat, laatste tel zwart
+    if (left <= 1) black = true;
+    else {
+      const div = Math.min(maxDiv, left <= 4 ? 4 : left <= 8 ? 2 : 1), k = Math.floor(ph * div);
+      if (k !== G.rk) { G.rk = k; G.w = left <= 4 ? 0.8 : left <= 8 ? 0.45 : 0.2; G.h = (G.h + (k % 2 ? 0.5 : 0.13)) % 1; L.force = true; } // kleurflitsen, steeds witter
+      if (left <= 8 && (ph * div) % 1 > 0.55) black = true; // hakken tussen de flitsen
+    }
+  } else if (hard) {
+    if (ev.beat) { G.w = ev.bar ? 0.85 : 0.4; G.h = (G.h + (ev.bar ? 0.5 : 0.381966)) % 1; L.force = true; } // kick: harde kleurwissel, wit op de 1
+    if (!G.offDone && ph >= 0.5) { G.offDone = true; G.h2 = (G.h + 0.5) % 1; G.offT = t; L.force = true; } // offbeat: tegenkleur
+    const q = ph % 0.5; if (part === 'drop' && q > 0.36 && q < 0.5) black = true; // gated: korte zwarte gaatjes
+    if (part === 'drop' && ev.bar && V().melk && (G.n >> 2) % 4 === 3) { const fx = [193, 196, 181, 83][(G.n >> 4) % 4]; send(V().effect(fx)); send(V().speed(100)); L.fx = fx; G.fxUntil = t + per * 3.5; const fi = fxInfo(fx); simStart(fi.name, fi.cat); return null; } // elke 4 maten 1 maat lampeffect
+  } else if (calm) {
+    G.h = (G.h + dt * 0.05) % 1; if (ev.beat) { G.w = Math.max(G.w, ev.bar ? 0.35 : 0); if (ev.bar) G.h = (G.h + 0.3) % 1; }
+  } else { // couplet: kleur op elke tel, wit op de maat, offbeat tik
+    if (ev.beat) { G.h = (G.h + (ev.bar ? 0.381966 : 0.17)) % 1; if (ev.bar) G.w = 0.5; L.force = true; }
+    if (!G.offDone && ph >= 0.5) { G.offDone = true; G.h2 = (G.h + 0.5) % 1; G.offT = t; L.force = true; } // offbeat: tegenkleur
+  }
+  // zang: elke zin dubbele witte flits, elk woord een kleurflip met wit
+  if (ev.line) { G.w = 0.7; G.dbl = t + 0.13; G.h = (G.h + 0.5) % 1; L.force = true; } // nieuwe zin: dubbele flits in tegenkleur
+  else if (ev.word) { G.h = (G.h + 0.25) % 1; G.w = Math.max(G.w, 0.15); L.force = true; } // elk woord: kleurflip
+  if (G.dbl && t >= G.dbl) { G.dbl = 0; G.w = 0.6; G.h = (G.h + 0.5) % 1; L.force = true; }
+  G.w *= Math.exp(-dt / 0.06);
+  if (black) return [0, 0, 0];
+  const offOn = G.offT && t - G.offT < per * 0.22;
+  const c = hsv(offOn ? G.h2 : G.h, 1, 1);
+  L.base = c; L.dim = L.dim ?? 1; const wd = A.dim ?? 1; L.dim = ev.drop ? 1 : L.dim + (wd - L.dim) * (1 - Math.exp(-dt / 0.2));
+  return mix(c, [255, 255, 255], G.w).map(v => v * L.dim);
+}
+
 async function startMusic() {
   stopAppFx(); stopMode(); lampActive = null; renderFx();
   if (S.micLamp && V().mic) { S.micLamp = false; save(); send(V().mic(false)); renderLampMic(); }
@@ -1272,7 +1342,7 @@ async function startMusic() {
     const bt = $('#beat'); bt.style.background = `rgb(${c.map(Math.round)})`; bt.style.transform = `scale(${1 + LOOK.pulse * 0.3})`;
     $('#mInfo').textContent = (A.bpm && A.conf > 0.35 ? Math.round(A.bpm) + ' BPM' : 'tempo zoeken…') + (inDrop ? ' · DROP' : ev.quiet ? ' · rustig' : '') + (fx ? ' · effect' : '');
     const now = performance.now();
-    if (!fx && (ev.beat || ev.drop || now - M.sendT > 45)) { M.sendT = now; outColor(c); }
+    if (!fx && (ev.beat || ev.drop || LOOK.force || now - M.sendT > (S.music === 'gek' ? 25 : 45))) { M.sendT = now; LOOK.force = false; outColor(c); }
   }, 12);
 }
 function songFades(T) { // waar het nummer infadet en uitfadet (seconden)
@@ -1380,7 +1450,7 @@ async function startSpotifyShow() {
     const bt = $('#beat'); bt.style.background = `rgb(${c.map(Math.round)})`; bt.style.transform = `scale(${1 + LOOK.pulse * 0.3})`;
     $('#mInfo').textContent = !T ? 'Speel iets af op Spotify' : !T.playing ? 'Gepauzeerd' : A.bpm ? Math.round(A.bpm) + ' BPM' + (A.part ? ' · ' + PART_NL[A.part] : '') + (LEARN.id === T?.id && M.LA && T?.playing ? ' · leert ' + learnPct(T) + '%' : '') : 'Tempo zoeken…';
     const now = performance.now();
-    if (!fx && (ev.beat || ev.drop || now - M.sendT > 45)) { M.sendT = now; outColor(c); }
+    if (!fx && (ev.beat || ev.drop || LOOK.force || now - M.sendT > (S.music === 'gek' ? 25 : 45))) { M.sendT = now; LOOK.force = false; outColor(c); }
   }, 12);
 }
 async function nativeMic() { // eigen iPhone-microfoon: mengt met Spotify (de webview-microfoon onderbreekt Spotify)
