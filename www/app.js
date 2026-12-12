@@ -792,7 +792,7 @@ function renderMusic() {
   const g = $('#musicModes'); g.innerHTML = '';
   for (const m of MUSIC) {
     const b = document.createElement('button'); b.className = 'eff' + (S.music === m.id ? ' act' : '');
-    const lr = (m.id === 'pro' || m.id === 'slim') && SP.track && learnPct(SP.track) >= 100;
+    const lr = (m.id === 'pro' || m.id === 'slim' || m.id === 'gek') && SP.track && learnPct(SP.track) >= 100;
     b.innerHTML = `${swatch(m.id === 'puls' || m.id === 'flits' ? [S.color, ...(m.id === 'flits' ? [CC.W] : [])] : cl(MUS_COLS[m.id] || 'W'))}<span>${m.n}</span>${lr ? '<small class="lrn">geleerd</small>' : ''}`;
     b.onclick = () => { S.music = m.id; save(); renderMusic(); if (M.on) switchMusicNow(); };
     g.appendChild(b);
@@ -919,7 +919,7 @@ function nextBase(big) {
   if (pal) { LOOK.pi = (LOOK.pi + 1) % pal.length; return pal[LOOK.pi]; }
   if (S.music === 'slim') { // kleuren passen bij de sfeer
     const md = vibe(M.A); LOOK.sh = (LOOK.sh || 0) + (big ? 0.37 : 0.13);
-    const st = M.A?.part === 'intro' || M.A?.part === 'break' || M.A?.part === 'outro' ? 0.75 : 1; // rustige stukken: zachtere tint
+    const st = M.A?.part === 'intro' || M.A?.part === 'break' || M.A?.part === 'outro' ? 0.92 : 1; // rustige stukken: iets zachter, niet bleek
     if (md < 0.4) return hsv(0.56 + Math.abs((LOOK.sh % 2) - 1) * 0.2, 0.88 * st, 1); // droevig: blauw tot paars
     if (md < 0.64) { LOOK.sb = LOOK.sb ?? Math.random(); return hsv((LOOK.sb + (Math.abs((LOOK.sh % 2) - 1) - 0.5) * 0.42 + 1) % 1, st, 1); } // rustig: kleuren dicht bij elkaar
   }
@@ -1004,7 +1004,8 @@ function voxOut(ev, t, dt, A) { // laatste stap: zang-tint + wit + vaste felheid
   } else L.va = 0;
   let c = L.va > 0.01 && L.vh != null ? mix(L.base, hsv(L.vh, 0.9, 1), L.va) : L.base;
   const mx = Math.max(...c); if (mx > 8) c = c.map(v => v * 255 / mx); // mengen van kleuren mag de lamp niet donkerder maken
-  L.dim = L.dim ?? 1; const wd = A.dim ?? 1;
+  L.dim = L.dim ?? 1; let wd = A.dim ?? 1;
+  if (S.music === 'pro') { const T = A.kind === 'sp' ? SP.track : null, p = T ? spPos() : 99, d = T ? T.dur / 1000 : 1e9; if (p > 4 && p < d - 10) wd = Math.max(wd, 0.8); } // Pro: altijd fel
   L.dim = ev.drop ? 1 : L.dim + (wd - L.dim) * (1 - Math.exp(-dt / (wd < L.dim ? 0.35 : 0.15)));
   return mix(c, [255, 255, 255], L.white).map(v => v * L.dim);
 }
@@ -1107,21 +1108,27 @@ function moodAt(T, pos, part) { // sfeer op deze plek: nummer + tekst van dit mo
   return clamp(m, 0, 1);
 }
 const PRO = { scene: null, key: '', hi: 0, nextAt: 0 };
-function proScene(part, mood, seed) { // hoe dit stuk eruitziet
+function proScene(part, mood, seed) { // hoe dit stuk eruitziet: een palet van duidelijk verschillende kleuren
   const r = (k => () => ((k = Math.imul(k ^ (k >>> 15), 2246822507) ^ Math.imul(k ^ (k >>> 13), 3266489909)) >>> 0) / 4294967296)(seed | 0 || 1);
   const sad = mood < 0.4, happy = mood > 0.64, calm = part === 'intro' || part === 'break' || part === 'outro';
-  let base, spread, sat, rate, fx = 0;
-  if (sad) { base = 0.56 + r() * 0.2; spread = 0.06; sat = 0.85; rate = calm ? 'drift' : part === 'chorus' ? 'bar' : part === 'drop' ? 'beat2' : '2bar'; }
-  else if (happy) { base = r(); spread = 0.381966; sat = 1; rate = calm ? 'bar' : part === 'verse' ? 'beat2' : 'beat'; }
-  else { base = r(); spread = 0.11 + r() * 0.06; sat = 1; rate = calm ? 'drift' : part === 'verse' ? 'bar' : 'beat2'; }
-  if (part === 'drop') { spread = sad ? 0.12 : 0.5; sat = 1; }
-  if (V().melk && !sad) fx = part === 'drop' ? 'hype' : calm && !happy ? 0 : part === 'chorus' && happy ? 'fill' : 0;
-  return { base, spread, sat, rate, fx, sad, happy, part, flash: part === 'drop' && !sad };
+  const w = x => ((x % 1) + 1) % 1, b = sad ? 0.5 + r() * 0.1 : r();
+  const pal = (sad ? [b, b + 0.14, b + 0.28, b + 0.4] : happy ? [b, b + 0.33, b + 0.66, b + 0.17, b + 0.5] : [b, b + 0.2, b + 0.5, b + 0.72]).map(w);
+  for (let i = pal.length - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [pal[i], pal[j]] = [pal[j], pal[i]]; }
+  let rate;
+  if (calm) rate = sad ? 'bar' : 'beat2';
+  else if (part === 'verse') rate = sad ? 'beat2' : 'beat';
+  else if (part === 'chorus') rate = sad ? 'beat' : 'off';
+  else rate = sad ? 'off' : 'off'; // drop
+  let fx = 0;
+  if (V().melk && !sad) fx = part === 'drop' ? 'hype' : part === 'chorus' && happy ? 'fill' : 0;
+  return { pal, rate, fx, sad, happy, calm, part, flash: part === 'drop' && !sad, base: pal[0], sat: 1 };
 }
 function proFrame(ev, t, dt, A) {
   const L = LOOK, T = A.kind === 'sp' ? SP.track : null, pos = T ? spPos() : t;
   if (T?.choreo && T.playing) return choreoFrame(ev, t, dt, A, T); // geleerd nummer: vooraf uitgeschreven clubshow
   const part = A.part || (t < L.dropUntil ? 'drop' : ev.quiet ? 'break' : 'verse');
+  if (part === 'drop' && PRO.mc && PRO.mc !== 's') { PRO.gek = true; return gekFrame(ev, t, dt, A); } // energieke drop: hardstyle-flitsen
+  if (PRO.gek) { PRO.gek = false; PRO.key = ''; if (L.fx) { if (simCur) simStop(); L.fx = 0; } }
   const mood = T ? moodAt(T, pos, part) : clamp(0.35 + A.env * 0.5 + (A.bpm > 120 ? 0.1 : A.bpm && A.bpm < 90 ? -0.12 : 0), 0, 1);
   const per = A.bpm ? A.period : 0.5;
   PRO.mood = PRO.mood == null || PRO.song !== (T?.id || '') ? mood : PRO.mood + (mood - PRO.mood) * (1 - Math.exp(-dt / (T ? 2 : 10))); PRO.song = T?.id || '';
@@ -1148,18 +1155,18 @@ function proFrame(ev, t, dt, A) {
   if (want) { if (L.fx !== want && (ev.beat || !L.fx)) showEffect(want, A); return null; }
   if (L.fx && !ev.beat) return null;
   if (L.fx) { if (simCur) simStop(); L.fx = 0; }
-  const step = () => { PRO.hi++; const k = sc.spread >= 0.38 ? PRO.hi * sc.spread : Math.sin(PRO.hi * 1.7) * sc.spread * 1.5; L.target = hsv(((sc.base + k) % 1 + 1) % 1, sc.sat, 1); };
+  const step = () => { PRO.hi++; L.target = hsv(sc.pal[PRO.hi % sc.pal.length], 1, 1); };
   const rate = build === 3 ? 'half' : build === 2 ? 'beat' : build === 1 && sc.rate !== 'beat' ? 'beat2' : sc.rate;
-  if (rate === 'drift') { PRO.hi += dt / (per * 8); L.target = hsv(((sc.base + Math.sin(PRO.hi) * sc.spread) % 1 + 1) % 1, sc.sat, 1); }
-  else if (ev.beat) {
+  if (ev.beat) {
     L.pulse = 1;
-    if (rate === 'beat' || rate === 'half' || (rate === 'beat2' && A.beatN % 2 === 0) || (rate === 'bar' && ev.bar) || (rate === '2bar' && ev.bar && PRO.bars % 2 === 0)) step();
-    if (rate === 'half') PRO.halfAt = t + per / 2;
+    if (rate === 'beat' || rate === 'half' || rate === 'off' || (rate === 'beat2' && A.beatN % 2 === 0) || (rate === 'bar' && ev.bar) || (rate === '2bar' && ev.bar && PRO.bars % 2 === 0)) step();
+    if (rate === 'half' || rate === 'off') PRO.halfAt = t + per / 2;
   }
-  if (rate === 'half' && PRO.halfAt && t >= PRO.halfAt - LAT) { PRO.halfAt = 0; step(); }
+  if (rate === 'off' && PRO.halfAt && t >= PRO.halfAt - LAT) { PRO.halfAt = 0; const [h] = rgb2hsv(...L.target); L.target = hsv((h + 0.5) % 1, 1, 1); L.base = L.target; L.force = true; } // offbeat: tegenkleur
+  if (rate === 'half' && PRO.halfAt && t >= PRO.halfAt - LAT) { PRO.halfAt = 0; step(); L.force = true; }
   if (sc.flash && ev.mid && t < L.dropUntil) L.white = Math.max(L.white, 0.45);
   if (ev.drop) { L.dropUntil = t + per * 32; L.white = sc?.sad ? 0.4 : 1; }
-  const snap = rate === 'drift' ? 1 - Math.exp(-dt / 0.6) : ev.beat ? (sc.sad ? 0.5 : 0.85) : 1 - Math.exp(-dt / (sc.sad ? 0.5 : 0.25));
+  const snap = ev.beat ? (sc.calm ? 0.35 : 0.9) : 1 - Math.exp(-dt / (sc.calm ? 0.45 : 0.12));
   L.base = mix(L.base, L.target, snap);
   L.pulse *= Math.exp(-dt / (per * 0.38)); L.white *= Math.exp(-dt / (sc.sad ? 0.25 : 0.09));
   return voxOut(ev, t, dt, A);
@@ -1230,15 +1237,16 @@ function choreoFrame(ev, t, dt, A, T, soft) { // soft (Slim): geen witte flitsen
   const c = C[PRO.ci]; if (!c) return null;
   if (ev.beat) PRO.lastBeatT = t;
   const k = i - c.b0, per = A.period || 0.5, frac = clamp((t - (PRO.lastBeatT ?? t)) / per, 0, 0.999), pal = c.pal, n = pal.length;
-  const sat = c.look === 'wash' ? 0.72 : c.look === 'pulse' && c.k === 'verse' ? 0.9 : 1;
+  const sat = c.look === 'wash' ? 0.92 : 1; // geen bleke pasteltinten
+  if (!soft && c.k === 'drop' && c.look !== 'blind' && (T.mood ?? 0.55) >= 0.45) return gekFrame(ev, t, dt, A); // energieke drop: hardstyle-flitsen
   const col = j => hsv(pal[((j % n) + n) % n], sat, 1), newCue = PRO.cueAt !== c; if (newCue) PRO.cueAt = c;
   // lampeffect
   if (c.look === 'fx' && c.fx && !(soft && (c.fx === 196 || c.fx === 212))) { if (L.fx !== c.fx && (ev.beat || newCue)) { songShow(A); showEffect(c.fx, A); } return null; }
   if (L.fx) { if (!ev.beat && !newCue) return null; if (simCur) simStop(); L.fx = 0; }
   let snapT = 0.12;
   switch (c.look) {
-    case 'wash': { const u = (k + frac) / 8, j = Math.floor(u), f = u - j; L.target = mix(col(j), col(j + 1), f * f * (3 - 2 * f)); snapT = 0.4; break; }
-    case 'pulse': if (ev.bar || newCue) L.target = col(Math.floor(k / 4)); break;
+    case 'wash': { const u = (k + frac) / 4, j = Math.floor(u), f = u - j; L.target = mix(col(j), col(j + 1), f * f * (3 - 2 * f)); snapT = 0.4; break; }
+    case 'pulse': if (soft ? (ev.bar || newCue) : ((ev.beat && k % 2 === 0) || newCue)) L.target = col(soft ? Math.floor(k / 4) : k >> 1); break;
     case 'pulse2': if ((ev.beat && k % 2 === 0) || newCue) L.target = col(k >> 1); break;
     case 'chase': if (ev.beat || newCue) { L.target = col(k); if (c.acc && !soft && k % 2 === 1) L.white = Math.max(L.white, 0.55); } break;
     case 'blind': if (ev.beat || newCue) { L.target = col(k); if (!soft) L.white = 1; } break;
@@ -1270,12 +1278,15 @@ function beatsToDrop(A) { // tellen tot de volgende drop/refrein (alleen Spotify
 }
 function gekFrame(ev, t, dt, A) {
   const L = LOOK, G = GEK, T = A.kind === 'sp' ? SP.track : null, per = A.bpm ? A.period : 0.47;
-  const part = A.part || (t < L.dropUntil ? 'drop' : ev.quiet ? 'break' : 'verse');
+  let part = A.part || (t < L.dropUntil ? 'drop' : ev.quiet ? 'break' : 'verse');
+  const cue = T?.choreo ? T.choreo.find(x => x.b0 <= (A.beatN || 0) && x.b1 > (A.beatN || 0)) : null; // geleerd: precieze opbouw per maat
+  if (cue) part = cue.look === 'build' ? 'build' : cue.k;
   const maxDiv = Math.max(1, Math.floor(7 * per)); // strobe nooit sneller dan ~7 flitsen per seconde
   if (G.h == null) { G.h = Math.random(); G.w = 0; }
   if (L.fx && (ev.beat || ev.drop) && !(G.fxUntil > t)) { if (simCur) simStop(); L.fx = 0; }
   // hoeveel tellen tot de volgende drop/refrein (Spotify kent de opbouw vooraf)
-  const left = beatsToDrop(A);
+  let left = beatsToDrop(A);
+  if (cue) left = cue.look === 'build' ? cue.b1 - (A.beatN || 0) - (G.bt != null ? clamp((t - G.bt) / per, 0, 0.99) : 0) : 99;
   if (ev.beat) { G.bt = t; G.offDone = false; G.n = (G.n || 0) + 1; G.rk = -1; }
   const ph = G.bt != null ? (t - G.bt) / per : 0;
   const hard = part === 'drop' || part === 'chorus', calm = part === 'intro' || part === 'break' || part === 'outro';
