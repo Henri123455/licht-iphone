@@ -121,7 +121,8 @@ async function afterConnect(name, uuid, props) {
   $('#techInfo').innerHTML = `Naam: <b>${esc(name || '?')}</b><br>Kenmerk: ${uuid.slice(4, 8)}<br>Type: ${V().label}`;
   setStatus('on', name || 'Lamp', 'Verbonden');
   if (!S.variant) await detectVariant(name);
-  else { await initVariant(); applyAll(); }
+  else { await initVariant(); if (BLE.manual || !NATIVE) applyAll(); else log('stil verbonden: lamp houdt zijn eigen kleur'); } // automatisch (opnieuw) verbinden verandert de lamp niet
+  BLE.manual = false; BLE.conns = (BLE.conns || 0) + 1;
 }
 
 // ---------- Bluetooth in de echte iPhone-app (Capacitor) ----------
@@ -150,7 +151,7 @@ async function nativeConnect() {
     try { await NB().stopLEScan(); } catch {}
     sub.remove(); $('#modal').classList.remove('show');
     if (!pick) return setStatus('off', 'Niet verbonden', 'Tik op Verbinden');
-    try { await nativeAttach(pick.id, pick.name); }
+    try { BLE.manual = true; await nativeAttach(pick.id, pick.name); }
     catch (e) { log('connect fout', e.message); setStatus('off', 'Niet verbonden', 'Verbinden mislukt, probeer opnieuw'); }
   };
   function draw() {
